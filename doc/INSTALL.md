@@ -84,7 +84,7 @@ paths (re-run the installer after moving it).
 | Linux Mint, Pop!_OS, Zorin, elementary | Ubuntu 22.04+ based | | supported | detected as Ubuntu (`ID_LIKE`) |
 | Parrot OS, Raspberry Pi OS, other Debian derivatives | Debian 12+ based | | supported | detected as Debian (`ID_LIKE`) |
 | WSL 2 (Ubuntu / Debian / Kali) | | | supported | UI reachable from Windows on `https://localhost:7000` |
-| Fedora, RHEL, Arch, macOS | | | not supported by `install_ail.sh` | see `other_installers/` (CentOS) or Docker |
+| Fedora, RHEL, Arch, macOS | | | not supported by `install_ail.sh` | see `other_installers/` (CentOS) |
 
 How portability is handled:
 
