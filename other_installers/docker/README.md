@@ -72,7 +72,9 @@ docker compose down -v                    # stop and DELETE all the data (volume
 ```
 
 Configuration is stored in the `ail-data` volume (`/data/core.cfg`). The environment variables `AIL_PUBLIC_URL`,
-`AIL_FLASK_HOST` and `AIL_FLASK_PORT` are applied to it at each start. Other options (Meilisearch, Lacus, MISP ...)
+`AIL_FLASK_HOST` and `AIL_FLASK_PORT` are applied to it at each start with `bin/MCP_Setup.py configure` (the same command as the other installation
+methods, see `doc/mcp.md`). `AIL_MCP_ENABLE=true` and `AIL_MCP_SCOPES=write,delete` in `.env` enable MCP and choose the allowed scopes at startup;
+check with `docker compose exec ail python3 bin/MCP_Setup.py status`. The Caddy configuration is `other_installers/proxy/Caddyfile`, shared with the native installations. Other options (Meilisearch, Lacus, MISP ...)
 can be edited with:
 
 ```bash

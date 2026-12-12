@@ -255,6 +255,25 @@ https://localhost:7000/
 
 The default credentials are stored in the `DEFAULT_PASSWORD` file and the file is removed once the password is changed.
 
+### MCP (AI Agents) and HTTPS
+
+AIL embeds an MCP server (`/mcp`, OAuth 2.1) enabled from Settings > MCP. MCP clients need a HTTPS public URL, so expose AIL behind a TLS reverse proxy.
+The same commands work for every installation method (native, LXD, CentOS/RHEL, Ansible; Docker does it through its `.env`):
+
+```bash
+# HTTPS reverse proxy (Caddy, automatic certificates) + public URL; Flask then listens on 127.0.0.1 in HTTP
+other_installers/proxy/install-proxy.sh --domain ail.example.com --email admin@example.com
+# Start AIL at boot (and now)
+other_installers/systemd/install-service.sh
+# Enable MCP and choose the scopes that clients may be granted (or use Settings > MCP)
+AILENV/bin/python bin/MCP_Setup.py enable
+AILENV/bin/python bin/MCP_Setup.py scopes --allow write
+AILENV/bin/python bin/MCP_Setup.py status
+```
+
+`installing_deps.sh` can run these steps itself: `AIL_INSTALL_PROXY_DOMAIN=ail.example.com AIL_INSTALL_SERVICE=1 ./installing_deps.sh`.
+See [doc/mcp.md](doc/mcp.md) and [other_installers/proxy/README.md](other_installers/proxy/README.md).
+
 ## Documentation
 
 - Main documentation: [doc/README.md](doc/README.md)

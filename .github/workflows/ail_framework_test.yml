@@ -96,3 +96,13 @@ jobs:
         run: |
               pushd bin
               bash LAUNCH.sh -t
+
+      - name: MCP tests
+        run: |
+              . ./AILENV/bin/activate
+              pip install fakeredis pytest
+              python3 -m pytest tests/mcp -q
+              python3 bin/MCP_Setup.py enable
+              python3 bin/MCP_Setup.py scopes --allow write,delete,admin
+              python3 bin/MCP_Setup.py status
+              python3 tests/mcp_smoke.py --base-url https://localhost:7000 --insecure --user admin@admin.test --password "$(grep '^password=' DEFAULT_PASSWORD | cut -d'=' -f2)"

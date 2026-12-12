@@ -20,6 +20,32 @@ public_url = https://ail.example.com
    the list of tools.
 3. Add `https://ail.example.com/mcp` to the agent. Example: `claude mcp add --transport http ail https://ail.example.com/mcp`.
 
+## Installation methods
+
+All the installers use the same three building blocks, so that MCP works identically everywhere:
+
+| Block | What it does |
+|---|---|
+| `bin/MCP_Setup.py` | `configure` (writes `core.cfg`: public URL, Flask host/port/TLS), `enable`, `disable`, `scopes`, `settings`, `status` |
+| `other_installers/proxy/` | Caddy reverse proxy (`install-proxy.sh`, `Caddyfile` shared with Docker), nginx example |
+| `other_installers/systemd/` | `ail.service` (AIL starts at boot) and `install-service.sh` |
+
+| Installation | HTTPS + public URL | Start at boot | Enable MCP |
+|---|---|---|---|
+| Docker (`other_installers/docker`) | `AIL_DOMAIN`, `AIL_PUBLIC_URL` in `.env` (Caddy container) | `restart: unless-stopped` | Settings > MCP, or `AIL_MCP_ENABLE=true`, `AIL_MCP_SCOPES=write` |
+| Native Debian/Ubuntu (`installing_deps.sh`) | `AIL_INSTALL_PROXY_DOMAIN=...` or `install-proxy.sh --domain ...` | `AIL_INSTALL_SERVICE=1` or `install-service.sh` | Settings > MCP, or `bin/MCP_Setup.py enable` |
+| LXD (`other_installers/LXD/INSTALL.sh`) | `--domain`, `--proxy`, `--public-url` | installed by default (`--no-service` to skip) | `--enable-mcp` |
+| CentOS/RHEL (`centos_installing_deps.sh`) | same variables as `installing_deps.sh` | same | same |
+| Ansible (`other_installers/ansible`) | `ail_domain`, `ail_install_proxy`, `ail_public_url` | `ail_install_service` | `ail_enable_mcp`, `ail_mcp_scopes` |
+
+Without a proxy (local tests only) AIL serves `https://localhost:7000` with the certificate of `tools/gen_cert`; the MCP client must
+trust `tools/gen_cert/rootCA.crt`. Check an installation with `bin/MCP_Setup.py status` (it also probes the metadata endpoint) and
+`tests/mcp_smoke.py`.
+
+Troubleshooting: the proxy must keep the `Authorization` header and must not buffer responses; `public_url` must be the URL seen by the client
+(without `[Flask] baseUrl`); on SELinux hosts allow the proxy to reach AIL (`setsebool -P httpd_can_network_connect 1`);
+`screen -ls` of the service needs `SCREENDIR=/run/ail-screen`.
+
 MCP is disabled by default. When disabled, `/mcp`, `/.well-known/oauth-*` and `/mcp/oauth/*` return 404 and the
 issued tokens are rejected immediately.
 

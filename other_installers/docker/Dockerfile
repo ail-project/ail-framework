@@ -83,7 +83,7 @@ RUN python3 -m venv "${AIL_VENV}" \
     && pip install 'git+https://github.com/D4-project/BGP-Ranking.git/@7e698f87366e6f99b4d0d11852737db28e3ddc62#egg=pybgpranking&subdirectory=client' \
     && if [ "${WITH_OCR}" = "true" ]; then pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu; else grep -v -i -E '^(easyocr|qreader)' /tmp/requirements.txt > /tmp/requirements.txt.new && mv /tmp/requirements.txt.new /tmp/requirements.txt; fi \
     && pip install -U -r /tmp/requirements.txt \
-    && if [ "${WITH_OCR}" != "true" ]; then pip install shapely opencv-python-headless; fi \
+    && if [ "${WITH_OCR}" != "true" ]; then pip install opencv-python-headless; fi \
     && python3 -m textblob.download_corpora \
     && python3 -m nltk.downloader vader_lexicon punkt
 

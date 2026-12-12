@@ -102,6 +102,8 @@ baseUrl = /
 host = 127.0.0.1
 #Flask server port
 port = 7000
+#Serve HTTPS with the self-signed certificate (var/www/server.crt). Set to False behind a TLS reverse proxy
+tls = True
 #Number of logs to display in the dashboard
 max_dashboard_logs = 15
 #Maximum number of character to display in the toolip

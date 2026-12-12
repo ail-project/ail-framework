@@ -20,6 +20,8 @@ services:
       AIL_PUBLIC_URL: ${AIL_PUBLIC_URL:-https://localhost}
       AIL_FLASK_HOST: 0.0.0.0
       AIL_FLASK_PORT: "7000"
+      AIL_MCP_ENABLE: ${AIL_MCP_ENABLE:-}
+      AIL_MCP_SCOPES: ${AIL_MCP_SCOPES:-}
     volumes:
       - ail-data:/data
     expose:
@@ -39,11 +41,12 @@ services:
         condition: service_healthy
     environment:
       AIL_DOMAIN: ${AIL_DOMAIN:-localhost}
+      AIL_UPSTREAM: ail:7000
     ports:
       - "80:80"
       - "443:443"
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../proxy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
 

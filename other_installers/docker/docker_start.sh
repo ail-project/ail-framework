@@ -4,6 +4,8 @@
 # AIL_PUBLIC_URL    public HTTPS URL of AIL (OAuth issuer / MCP resource), e.g. https://ail.example.com
 # AIL_FLASK_HOST    address the web interface binds to inside the container (default 0.0.0.0)
 # AIL_FLASK_PORT    web interface port (default 7000)
+# AIL_MCP_ENABLE    true: enable MCP at startup (otherwise from Settings > MCP)
+# AIL_MCP_SCOPES    scopes the instance may grant, e.g. write,delete (read is always allowed)
 set -e
 
 cd "${AIL_HOME}"
@@ -21,25 +23,8 @@ chmod 700 "${SCREENDIR}"
 # docker restart keeps /tmp: remove the screen sessions of the previous run
 screen -wipe >/dev/null 2>&1 || true
 
-# Apply the environment to core.cfg
-python3 - <<'PYEOF'
-import configparser
-import os
-
-path = '/data/core.cfg'
-cfg = configparser.ConfigParser()
-cfg.read(path)
-cfg.set('Flask', 'host', os.environ.get('AIL_FLASK_HOST', '0.0.0.0'))
-cfg.set('Flask', 'port', os.environ.get('AIL_FLASK_PORT', '7000'))
-public_url = os.environ.get('AIL_PUBLIC_URL')
-if public_url:
-    if not cfg.has_section('MCP'):
-        cfg.add_section('MCP')
-    cfg.set('MCP', 'public_url', public_url)
-    cfg.set('Notifications', 'ail_domain', public_url)
-with open(path, 'w') as f:
-    cfg.write(f)
-PYEOF
+# Apply the environment to core.cfg (the same command configures the native, LXD, CentOS and Ansible installations)
+AIL_FLASK_HOST="${AIL_FLASK_HOST:-0.0.0.0}" AIL_FLASK_PORT="${AIL_FLASK_PORT:-7000}" AIL_FLASK_TLS=off python3 bin/MCP_Setup.py configure
 
 # Add the options introduced by newer versions to core.cfg
 python3 bin/Update-conf.py
@@ -57,6 +42,10 @@ ADMIN_EXISTS=$(python3 -c "import os, sys; sys.path.append(os.environ['AIL_BIN']
 if [ "${ADMIN_EXISTS}" != "1" ]; then
     (cd var/www && python3 create_default_user.py)
 fi
+
+# Optional: enable MCP and choose the allowed scopes from the environment
+[ "${AIL_MCP_ENABLE}" = "true" ] && python3 bin/MCP_Setup.py enable
+[ -n "${AIL_MCP_SCOPES}" ] && python3 bin/MCP_Setup.py scopes
 
 stop_ail() {
     echo 'Stopping AIL'

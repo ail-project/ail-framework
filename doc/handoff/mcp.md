@@ -13,6 +13,31 @@ Implemented (see `doc/mcp.md` for the user documentation):
   section is missing).
 - Docker: `other_installers/docker/` rewritten (Dockerfile, compose, Caddy TLS proxy, entrypoint, README).
 
+## Installation methods (shared building blocks)
+
+All the installers rely on the same pieces, see the table in `doc/mcp.md`:
+- `bin/MCP_Setup.py` (`configure | enable | disable | scopes | settings | status`), `[Flask] tls` in `core.cfg`.
+- `other_installers/proxy/` (Caddy `install-proxy.sh`, `Caddyfile` shared with Docker, nginx example) and
+  `other_installers/systemd/` (`ail.service`, `install-service.sh`).
+- `installing_deps.sh` (`AIL_SKIP_PACKAGES`, `AIL_INSTALL_PROXY_DOMAIN`, `AIL_INSTALL_SERVICE`, `AIL_PUBLIC_URL`), `install_virtualenv.sh`
+  (`AIL_PYTHON`, `AIL_WITHOUT_OCR`, setuptools/wheel, tlsh via pip), `requirements.txt` (`shapely`).
+- Docker, LXD (`INSTALL.sh` flags, `build/build.sh`), CentOS/RHEL (`centos_installing_deps.sh` rewritten on top of `installing_deps.sh`) and Ansible
+  (role `ail-host` rewritten) use them. CI runs `tests/mcp`, the route coverage test and `tests/mcp_smoke.py`.
+
+Verification done on this host (24 GB disk, so Kvrocks was NOT recompiled in the native / Rocky / Ansible tests: a prebuilt
+binary replaced `kvrocks/x.py`; everything else ran for real):
+- Ubuntu 24.04 container with systemd: `installing_deps.sh` + `AIL_INSTALL_PROXY_DOMAIN` + `AIL_INSTALL_SERVICE=1`, then
+  `MCP_Setup.py enable/scopes/status` and `tests/mcp_smoke.py` through Caddy (internal CA): 0 failures; `systemctl restart/stop ail` OK;
+  `pytest tests/mcp` 28 passed, `tests/test_mcp_coverage.py` 3 passed.
+- Ansible role (`ansible-core` 2.21): syntax check and a real run on that container (install task skipped through the `.ansible_installed`
+  marker): proxy, service, configuration and MCP enablement OK.
+- Rocky Linux 9: `centos_installing_deps.sh` package step (EPEL/CRB, Python 3.11, `libstdc++-static` needed by Kvrocks), Redis, tlsh,
+  pgpdump, YARA (self-tests fail with OpenSSL 3: now non-fatal), the Kvrocks CMake configuration, the Python 3.11 virtualenv and the
+  certificates. The databases could not be started there (the prebuilt Kvrocks of the harness is an Ubuntu binary, glibc too recent for EL9),
+  so MCP itself was not run on Rocky.
+- Not run: LXD (`INSTALL.sh`, `build/build.sh` only checked with `bash -n` and shellcheck, LXD is not installed here); a full Kvrocks compilation
+  outside Docker; OCR build (`AIL_WITHOUT_OCR` was used).
+
 ## Storage (keys added)
 
 Kvrocks_DB (no TTL, expiry checked in code): `ail:mcp:config` (hash), `ail:mcp:clients` (hash client_id -> json),
