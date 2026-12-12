@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+    <title>MCP access token - AIL Framework</title>
+    <link rel="icon" href="{{ url_for('static', filename='image/ail-icon.png') }}">
+    <link href="{{ url_for('static', filename='css/bootstrap4.min.css') }}" rel="stylesheet">
+    <link href="{{ url_for('static', filename='css/font-awesome.min.css') }}" rel="stylesheet">
+    <script src="{{ url_for('static', filename='js/jquery.js') }}"></script>
+    <style>
+        body {
+            background-color: #f5f5f5;
+        }
+        .token-card {
+            max-width: 780px;
+            margin: 40px auto;
+        }
+        .token-value {
+            word-break: break-all;
+            font-size: 0.95rem;
+        }
+        pre {
+            background: #f8f9fa;
+            border: 1px solid #dee2e6;
+            border-radius: 0.25rem;
+            padding: 0.75rem;
+            white-space: pre-wrap;
+            word-break: break-all;
+            font-size: 0.85rem;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="card shadow-sm token-card">
+            <div class="card-body">
+                <h4 class="mb-3"><i class="fas fa-key text-primary mr-2" aria-hidden="true"></i>MCP access token created</h4>
+                <div class="alert alert-warning">
+                    Copy this token now. It is <b>shown only once</b> and can not be retrieved later: only its hash is stored.
+                    Anyone holding it can act as <b>{{ grant.user_id }}</b> with the scopes below. Revoke it from your profile or Settings &gt; MCP.
+                </div>
+                <table class="table table-sm table-borderless small">
+                    <tr><th class="text-muted">Name</th><td>{{ grant.client_name }}</td></tr>
+                    <tr><th class="text-muted">Scopes</th><td>{% for scope in grant.scopes %}<span class="badge badge-{{ 'danger' if scope in ['ail:delete', 'ail:admin'] else 'secondary' }}">{{ scope }}</span> {% endfor %}</td></tr>
+                    <tr><th class="text-muted">Expires</th><td>{% if grant.expires_at %}{{ grant.expires_at | mcp_datetime }} UTC{% else %}never{% endif %}</td></tr>
+                </table>
+                <label class="font-weight-bold" for="mcp_token">Bearer token</label>
+                <div class="input-group mb-3">
+                    <input type="text" class="form-control token-value" id="mcp_token" value="{{ token }}" readonly>
+                    <div class="input-group-append">
+                        <button class="btn btn-primary" type="button" id="btn_copy_token"><i class="fas fa-copy"></i> Copy</button>
+                    </div>
+                </div>
+                <div class="font-weight-bold small mb-1">Claude Code</div>
+                <pre>claude mcp add --transport http ail {{ urls.resource }} --header "Authorization: Bearer {{ token }}"</pre>
+                <div class="font-weight-bold small mb-1">Generic JSON configuration</div>
+                <pre>{
+  "mcpServers": {
+    "ail": {
+      "type": "http",
+      "url": "{{ urls.resource }}",
+      "headers": {
+        "Authorization": "Bearer {{ token }}"
+      }
+    }
+  }
+}</pre>
+                <a href="{{ back_url }}" class="btn btn-outline-secondary">Done</a>
+            </div>
+        </div>
+    </div>
+    <script>
+        $('#btn_copy_token').on('click', function () {
+            var input = document.getElementById('mcp_token');
+            input.select();
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(input.value);
+            } else {
+                document.execCommand('copy');
+            }
+            $(this).html('<i class="fas fa-check"></i> Copied');
+        });
+    </script>
+</body>
+</html>

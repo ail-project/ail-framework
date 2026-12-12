@@ -1,0 +1,11 @@
+# TLS reverse proxy in front of AIL. AIL_DOMAIN is the public host name (for local tests: localhost).
+{$AIL_DOMAIN:localhost} {
+	encode zstd gzip
+	reverse_proxy ail:7000 {
+		# AIL reads the client address from X-Forwarded-For (ProxyFix, x_for=1)
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+		# MCP and OAuth responses must not be buffered
+		flush_interval -1
+	}
+}

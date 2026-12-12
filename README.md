@@ -153,6 +153,7 @@ AIL also supports **Retro Hunts**, enabling analysts to run newly created YARA r
 - Export of AIL objects and investigations to MISP formats
 - Automatic exports on selected detections and tags
 - Integrations supporting collaborative intelligence and incident-response workflows
+- [MCP server](doc/mcp.md) (OAuth 2.1) to connect AI agents, deployable with [Docker](other_installers/docker/README.md)
 
 ## Why AIL?
 
@@ -258,6 +259,7 @@ The default credentials are stored in the `DEFAULT_PASSWORD` file and the file i
 
 - Main documentation: [doc/README.md](doc/README.md)
 - API documentation: [doc/api.md](doc/api.md)
+- MCP (AI agents) documentation: [doc/mcp.md](doc/mcp.md)
 - HOWTO guides: [HOWTO.md](HOWTO.md)
 
 ## Training

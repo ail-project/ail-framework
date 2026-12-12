@@ -62,6 +62,7 @@ from blueprints.objects_ocr import objects_ocr
 from blueprints.objects_favicon import objects_favicon
 from blueprints.objects_pdf import objects_pdf
 from blueprints.api_rest import api_rest
+from blueprints.mcp_b import mcp_b, mcp_wellknown
 
 
 Flask_dir = os.environ['AIL_FLASK']
@@ -154,6 +155,8 @@ app.register_blueprint(objects_favicon, url_prefix=baseUrl)
 app.register_blueprint(objects_pdf, url_prefix=baseUrl)
 app.register_blueprint(search_b, url_prefix=baseUrl)
 app.register_blueprint(api_rest, url_prefix=baseUrl)
+app.register_blueprint(mcp_b, url_prefix=baseUrl)
+app.register_blueprint(mcp_wellknown)
 
 # =========       =========#
 
