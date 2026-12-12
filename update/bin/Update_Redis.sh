@@ -17,7 +17,11 @@ echo "Updating Redis ..."
 pushd $AIL_HOME/redis
 git pull || exit 1
 git checkout 5.0 || exit 1
-make || exit 1
+# Redis 5.0 bundled jemalloc does not compile with recent GCC (>= 16): fall back to the libc allocator
+if ! make; then
+    make distclean
+    make MALLOC=libc || exit 1
+fi
 popd
 echo "Redis Updated"
 echo ""
