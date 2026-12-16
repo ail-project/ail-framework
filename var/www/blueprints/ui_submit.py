@@ -21,18 +21,19 @@ from Role_Manager import login_user_no_api, no_cache
 from lib import submissions
 
 # ============ VARIABLES ============
-PasteSubmit = Blueprint('PasteSubmit', __name__, template_folder=os.path.join(os.environ['AIL_FLASK'], 'templates/submit'))
+submit = Blueprint('submit', __name__, template_folder=os.path.join(os.environ['AIL_FLASK'], 'templates/submit'))
 
 
 # ============ Validators ============
 def _set_upload_limits():
     # Allow for multipart headers and UTF-8 form encoding before parsing the form.
-    limit = max(submissions.TEXT_LIMIT * 3, submissions.PDF_LIMIT, submissions.IMAGE_LIMIT) + 65536
+    text_form_limit = submissions.TEXT_LIMIT * (3 if request.mimetype == 'application/x-www-form-urlencoded' else 1)
+    limit = max(text_form_limit, submissions.PDF_LIMIT, submissions.IMAGE_LIMIT) + 65536
     if request.content_length is not None and request.content_length > limit:
         abort(413)
+    request.max_form_memory_size = text_form_limit + 65536
     if Request.max_content_length.fset:
         request.max_content_length = limit
-        request.max_form_memory_size = submissions.TEXT_LIMIT + 65536
     else:  # Flask 2.3 and 3.0 have a read-only max_content_length.
         request.environ['wsgi.input'] = get_input_stream(request.environ, max_content_length=limit)
 
@@ -53,55 +54,69 @@ def _create_submission(owner):
     return submissions.create(owner, request.form.get('paste_content', ''), request.files.get('file'))
 
 
-def _history(owner, all_users, error=None):
-    if all_users and not current_user.is_admin():
-        abort(403)
-    page = max(1, request.args.get('page', 1, type=int))
-    rows, more = submissions.history(None if all_users else owner, page)
+def _submission_form(error=None):
     if 'submit_csrf' not in session:
         session['submit_csrf'] = secrets.token_urlsafe(32)
-    return render_template('submit_items.html', rows=rows, more=more, page=page, all_users=all_users, error=error,
-                           csrf=session['submit_csrf'], text_formats=sorted(submissions.TEXT_FORMATS), text_limit=submissions.TEXT_LIMIT,
+    return render_template('submit_items.html', error=error, csrf=session['submit_csrf'],
+                           text_formats=sorted(submissions.TEXT_FORMATS), text_limit=submissions.TEXT_LIMIT,
                            image_limit=submissions.IMAGE_LIMIT, pdf_limit=submissions.PDF_LIMIT)
 
 
-@PasteSubmit.app_template_filter('submission_time')
+def _history(all_users=False):
+    if all_users and not current_user.is_admin():
+        abort(403)
+    page = max(1, request.args.get('page', 1, type=int))
+    rows, more = submissions.history(None if all_users else current_user.get_user_id(), page)
+    return render_template('submission_history.html', rows=rows, more=more, page=page, all_users=all_users)
+
+
+@submit.app_template_filter('submission_time')
 def submission_time(milliseconds):
     return datetime.fromtimestamp(int(milliseconds) / 1000, timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
 
 
 # ============= ROUTES ==============
 
-@PasteSubmit.get('/PasteSubmit/')
+@submit.get('/submit/')
 @login_required
 @login_user_no_api
 @no_cache
-def PasteSubmit_page():
-    return _history(current_user.get_user_id(), False)
+def index():
+    if 'page' in request.args:
+        return redirect(url_for('.my_submissions', page=request.args.get('page', 1, type=int)))
+    return _submission_form()
 
 
-@PasteSubmit.get('/PasteSubmit/all')
+@submit.get('/submit/history')
+@login_required
+@login_user_no_api
+@no_cache
+def my_submissions():
+    return _history()
+
+
+@submit.get('/submit/all')
 @login_required
 @login_user_no_api
 @no_cache
 def all_submissions():
-    return _history(current_user.get_user_id(), True)
+    return _history(all_users=True)
 
 
-@PasteSubmit.post('/PasteSubmit/submit')
+@submit.post('/submit/submit')
 @login_required
 @login_user_no_api
-def submit():
+def create():
     _set_upload_limits()
     _validate_csrf()
     try:
         job_id = _create_submission(current_user.get_user_id())
     except ValueError as err:
-        return _history(current_user.get_user_id(), False, str(err)), 400
+        return _submission_form(error=str(err)), 400
     return redirect(url_for('.result', job_id=job_id), code=303)
 
 
-@PasteSubmit.get('/PasteSubmit/result/<uuid:job_id>')
+@submit.get('/submit/result/<uuid:job_id>')
 @login_required
 @login_user_no_api
 @no_cache

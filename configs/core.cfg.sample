@@ -331,8 +331,8 @@ libretranslate =
 networks =
 
 [SubmissionWorker]
-# 1 Mb Max text paste size for text submission
-TEXT_MAX_SIZE = 1000000
+# Maximum UTF-8 bytes for pasted text and text file uploads (5 MB).
+TEXT_MAX_SIZE = 5000000
 # 1 Gb Max file size for file submission
 FILE_MAX_SIZE = 1000000000
 # UTF-8 text file extensions accepted by Submit, comma separated.

@@ -1,54 +1,160 @@
 {% extends 'submission_layout.html' %}
+{% block head %}
+<style>
+    .submit-heading { display: flex; align-items: center; gap: .85rem; margin-bottom: 1.25rem; }
+    .submit-heading h1 { margin: 0; font-weight: 650; letter-spacing: -.025em; }
+    .submit-heading > i, .submission-drop-icon {
+        display: grid; place-items: center; flex: none; width: 3rem; height: 3rem;
+        border-radius: .75rem; background: #e4f2f5; color: #17677d; font-size: 1.4rem;
+    }
+    .submission-form { border: 1px solid #d2dfe5; border-radius: .8rem; background: #fff; box-shadow: 0 3px 14px rgb(22 53 69 / 6%); }
+    .submission-inputs { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 1.35rem; padding: 1.65rem; }
+    .submission-label { display: block; margin: 0 0 .65rem; color: #203b4a; font-size: 1.05rem; font-weight: 650; }
+    .submission-or { display: flex; flex-direction: column; align-items: center; gap: .6rem; color: #667886; font-size: .85rem; }
+    .submission-or::before, .submission-or::after { content: ''; flex: 1; width: 1px; background: #dce5e9; }
+    .submission-inputs textarea { min-height: 12rem; padding: .8rem; border-color: #b6c8d1; border-radius: .5rem; resize: vertical; }
+    .submission-inputs textarea:focus { border-color: #187890; box-shadow: 0 0 0 3px rgb(24 120 144 / 15%); }
+    .submission-hint, .submission-form details { color: #516772; font-size: .875rem; margin: .65rem 0 0; }
+    .submission-form details summary { width: fit-content; color: #245e73; cursor: pointer; }
+    .submission-form details ul { margin: .5rem 0 0; padding-left: 1.25rem; }
+    .submission-drop {
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .55rem;
+        min-height: 12rem; padding: 1rem; text-align: center; border: 2px dashed #9db8c4;
+        border-radius: .5rem; background: #f5fafb;
+    }
+    .submission-drop[hidden] { display: none; }
+    .submission-drop.is-dragging { border-color: #176e85; background: #e1f3f6; }
+    .submission-drop.has-file { border-style: solid; }
+    .submission-drop strong { max-width: 100%; color: #264756; overflow-wrap: anywhere; }
+    .submission-drop-icon { width: 2.5rem; height: 2.5rem; border-radius: 50%; font-size: 1.1rem; }
+    .submission-drop .btn { font-size: .875rem; font-weight: 600; }
+    .submission-drop .btn-outline-secondary { border-color: #91aab6; color: #274c5b; background: #fff; }
+    .submission-drop .btn-outline-secondary:hover { background: #e9f2f5; }
+    .submission-actions {
+        display: flex; align-items: center; justify-content: flex-end; gap: 1rem; padding: 1rem 1.65rem;
+        background: #f8fafb; border-top: 1px solid #dce5e9; border-radius: 0 0 .8rem .8rem;
+    }
+    .submission-error { margin: 0 auto 0 0; color: #96302d; }
+    .submission-error:empty { display: none; }
+    .submission-actions .btn { padding: .55rem 1rem; background: #155e75; border-color: #155e75; font-weight: 600; }
+    .submission-actions .btn:hover { background: #104c60; }
+    .submission-form :focus-visible { outline: 3px solid #4998b0; outline-offset: 3px; }
+    @media (max-width: 767.98px) {
+        .submission-inputs { grid-template-columns: minmax(0, 1fr); gap: 1rem; padding: 1.15rem; }
+        .submission-or { flex-direction: row; }
+        .submission-or::before, .submission-or::after { height: 1px; }
+        .submission-inputs textarea, .submission-drop { min-height: 9rem; }
+        .submission-actions { flex-direction: column; align-items: stretch; padding: 1rem 1.15rem; }
+    }
+</style>
+{% endblock %}
 {% block content %}
-<header class="d-flex align-items-center justify-content-between mb-3">
-    <h1 class="mb-0">{{ 'All submissions' if all_users else 'Submit for analysis' }}</h1>
-    {% if current_user.is_admin() %}
-        <a href="{{ url_for('.PasteSubmit_page' if all_users else '.all_submissions') }}">
-            {{ 'My submissions' if all_users else 'All submissions' }}
-        </a>
-    {% endif %}
+<header class="submit-heading">
+    <i class="fas fa-file-upload" aria-hidden="true"></i>
+    <h1>Submit for analysis</h1>
 </header>
-{% if not all_users %}
-<section class="submit-panel">
-    <form method="post" action="{{ url_for('.submit') }}" enctype="multipart/form-data">
-        <input type="hidden" name="csrf_token" value="{{ csrf }}">
-        {% if error %}<p role="alert" class="alert alert-danger">{{ error }}</p>{% endif %}
-        <label for="paste-content" class="font-weight-bold">Paste text</label>
-        <textarea id="paste-content" name="paste_content" class="form-control mb-3" rows="4" aria-describedby="upload-help"></textarea>
-        <label for="upload" class="font-weight-bold">Or upload a file</label>
-        <input type="file" id="upload" name="file" class="form-control-file" accept="{{ (text_formats + ['.pdf', '.png', '.jpg', '.jpeg', '.webp'])|join(',') }}" aria-describedby="upload-help">
-        <small id="upload-help" class="form-text text-muted mt-2">
-            UTF-8 text{% if text_formats %} ({{ text_formats|join(', ') }}){% endif %} up to {{ text_limit|filesizeformat }} ·
-            Still PNG, JPEG or WebP up to {{ image_limit|filesizeformat }} and 25 MP · PDF up to {{ pdf_limit|filesizeformat }}. AIL converts new PDFs to PDF/A before analysis.
-        </small>
-        <p class="small text-muted mt-3 mb-2">You and AIL admins can view this submission. Uploaded objects enter the shared AIL dataset.</p>
-        <button type="submit" class="btn btn-primary">Submit for analysis</button>
-    </form>
-</section>
-{% endif %}
-<section class="submit-panel">
-    {% if not all_users %}<h2 class="mb-3">My submissions</h2>{% endif %}
-    {% if rows %}
-    <div class="table-responsive">
-        <table class="table table-hover mb-0">
-            <thead><tr><th>Input</th><th>Type</th>{% if all_users %}<th>Submitted by</th>{% endif %}<th>Submitted</th><th>Status</th></tr></thead>
-            <tbody>{% for row in rows %}
-                <tr>
-                    <td><a href="{{ url_for('.result', job_id=row.uuid) }}">{{ row.name }}</a></td>
-                    <td>{{ 'PDF' if row.kind == 'pdf' else row.kind|capitalize }}</td>
-                    {% if all_users %}<td>{{ row.owner }}</td>{% endif %}
-                    <td><time>{{ row.created|submission_time }}</time></td>
-                    <td><span class="submit-state {{ row.status }}">{{ row.status }}</span></td>
-                </tr>
-            {% endfor %}</tbody>
-        </table>
+<form class="submission-form" method="post" action="{{ url_for('.create') }}" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <div class="submission-inputs">
+        <div>
+            <label class="submission-label" for="paste-content">Paste text</label>
+            <textarea id="paste-content" name="paste_content" class="form-control" rows="4" aria-describedby="text-limit"></textarea>
+            <p class="submission-hint" id="text-limit">UTF-8 text up to {{ text_limit|filesizeformat }}.</p>
+        </div>
+        <span class="submission-or">or</span>
+        <div>
+            <label class="submission-label" for="upload">Upload a file</label>
+            <input id="upload" name="file" type="file" class="form-control-file" accept="{{ (text_formats + ['.pdf', '.png', '.jpg', '.jpeg', '.webp'])|join(',') }}">
+            <div class="submission-drop" id="file-drop" hidden>
+                <span class="submission-drop-icon" aria-hidden="true"><i class="fas fa-file-alt"></i></span>
+                <strong id="file-name" role="status">Drag and drop a file here</strong>
+                <div>
+                    <button class="btn btn-outline-secondary" type="button" id="choose-file">Browse files</button>
+                    <button class="btn btn-link" type="button" id="remove-file" hidden>Remove file</button>
+                </div>
+            </div>
+            <details>
+                <summary>Supported files and limits</summary>
+                <ul>
+                    {% if text_formats %}<li>UTF-8 text ({{ text_formats|join(', ') }}) up to {{ text_limit|filesizeformat }}.</li>{% endif %}
+                    <li>Still PNG, JPEG or WebP up to {{ image_limit|filesizeformat }} and 25 MP.</li>
+                    <li>PDF up to {{ pdf_limit|filesizeformat }}. AIL converts new PDFs to PDF/A before analysis.</li>
+                </ul>
+            </details>
+        </div>
     </div>
-    {% else %}<p class="text-muted mb-0">No submissions on this page.</p>{% endif %}
-    {% if page > 1 or more %}
-    <nav aria-label="Submission history pages" class="d-flex justify-content-between mt-3">
-        {% if page > 1 %}<a href="{{ url_for(request.endpoint, page=page-1) }}">Newer submissions</a>{% endif %}
-        {% if more %}<a class="ml-auto" href="{{ url_for(request.endpoint, page=page+1) }}">Older submissions</a>{% endif %}
-    </nav>
-    {% endif %}
-</section>
+    <footer class="submission-actions">
+        <p class="submission-error" id="submit-error" role="alert">{{ error or '' }}</p>
+        <button type="submit" class="btn btn-primary"><i class="fas fa-paper-plane mr-1" aria-hidden="true"></i> Submit for analysis</button>
+    </footer>
+</form>
+<script>
+    const upload = document.getElementById('upload');
+    const paste = document.getElementById('paste-content');
+    const dropzone = document.getElementById('file-drop');
+    const choose = document.getElementById('choose-file');
+    const removeFile = document.getElementById('remove-file');
+    const error = document.getElementById('submit-error');
+
+    function showSelection() {
+        const file = upload.files[0];
+        dropzone.classList.toggle('has-file', Boolean(file));
+        document.getElementById('file-name').textContent = file ? file.name : 'Drag and drop a file here';
+        choose.textContent = file ? 'Change file' : 'Browse files';
+        removeFile.hidden = !file;
+    }
+
+    choose.addEventListener('click', () => upload.click());
+    removeFile.addEventListener('click', () => {
+        upload.value = '';
+        error.textContent = '';
+        showSelection();
+        choose.focus();
+    });
+    upload.addEventListener('change', () => {
+        error.textContent = '';
+        showSelection();
+    });
+    paste.addEventListener('input', () => {
+        error.textContent = '';
+    });
+
+    dropzone.addEventListener('dragover', (event) => {
+        if (event.dataTransfer.types.includes('Files')) {
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'copy';
+            dropzone.classList.add('is-dragging');
+        }
+    });
+    dropzone.addEventListener('dragleave', (event) => {
+        if (!dropzone.contains(event.relatedTarget)) {
+            dropzone.classList.remove('is-dragging');
+        }
+    });
+    dropzone.addEventListener('drop', (event) => {
+        event.preventDefault();
+        dropzone.classList.remove('is-dragging');
+        if (!event.dataTransfer.types.includes('Files')) {
+            return;
+        }
+        if (event.dataTransfer.files.length !== 1) {
+            error.textContent = 'Drop one file at a time.';
+            return;
+        }
+        upload.files = event.dataTransfer.files;
+        error.textContent = '';
+        showSelection();
+    });
+
+    upload.form.addEventListener('submit', (event) => {
+        if (Boolean(paste.value.trim()) === Boolean(upload.files.length)) {
+            event.preventDefault();
+            error.textContent = upload.files.length ? 'Clear the text or remove the file to submit one input.' : 'Paste text or choose a file to submit.';
+        }
+    });
+
+    upload.hidden = true;
+    dropzone.hidden = false;
+    window.addEventListener('pageshow', showSelection);
+</script>
 {% endblock %}

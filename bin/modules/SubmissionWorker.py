@@ -107,9 +107,10 @@ class SubmissionWorker(AbstractModule):
         """
         Create a paste for given text
         """
-        if sys.getsizeof(paste_content) < self.TEXT_MAX_SIZE:
+        content = paste_content.encode()
+        if len(content) <= self.TEXT_MAX_SIZE:
             self.r_serv_log_submit.set(f'{uuid}:nb_total', 1)
-            self.create_paste(uuid, paste_content.encode(), ltags, ltagsgalaxies, uuid, source)
+            self.create_paste(uuid, content, ltags, ltagsgalaxies, uuid, source)
             time.sleep(0.5)
         else:
             self.abord_file_submission(uuid, f'Text size is over {self.TEXT_MAX_SIZE} bytes')

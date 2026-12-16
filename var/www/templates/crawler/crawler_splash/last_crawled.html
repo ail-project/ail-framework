@@ -1,4 +1,4 @@
-{% from 'crawler/menu_navbar.html' import dashboard_icon %}
+{% import 'nav_bar.html' as navbar with context %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -356,7 +356,7 @@
     {% set network_label = {'onion': 'Onion', 'i2p': 'I2P', 'web': 'Web'}[type] %}
     {% set explorer = {'onion': 'crawler_splash.domains_explorer_onion', 'i2p': 'crawler_splash.domains_explorer_i2p', 'web': 'crawler_splash.domains_explorer_web'}[type] %}
     {% set stats = crawler_stats[type] %}
-    {% include 'nav_bar.html' %}
+    {{ navbar }}
     <main class="latest-domains-content crawler-domain-results-content" id="core_content">
         <header class="page-heading">
             <h1>
@@ -372,7 +372,7 @@
             <nav class="page-actions" aria-label="Crawler actions">
                 <div class="secondary-actions">
                     <a href="{{ url_for('crawler_splash.crawlers_dashboard') }}">
-                        {{ dashboard_icon() }}Dashboard
+                        {{ navbar.dashboard_icon() }}Dashboard
                     </a>
                     <a href="{{ url_for(explorer) }}"><i class="fas fa-compass" aria-hidden="true"></i>Explore {{ network_label }}</a>
                 </div>

@@ -1,5 +1,5 @@
 {% from 'tags/chip.html' import tag_collection, tag_badge %}
-{% from 'crawler/menu_navbar.html' import dashboard_icon %}
+{% import 'nav_bar.html' as navbar with context %}
 {% from 'crawler/results_pagination.html' import numbered_pages %}
 <!DOCTYPE html>
 <html lang="en">
@@ -152,14 +152,14 @@
 {% endmacro %}
 
 <body class="crawler-domain-results-page domains-date-page">
-    {% include 'nav_bar.html' %}
+    {{ navbar }}
 
     <main class="crawler-domain-results-content" id="core_content">
         <header class="page-heading">
             <h1><i class="far fa-calendar-alt date-page-icon" aria-hidden="true"></i>Domains by date</h1>
             <nav class="page-actions" aria-label="Crawler actions">
                 <div class="secondary-actions">
-                    <a href="{{ url_for('crawler_splash.crawlers_dashboard') }}">{{ dashboard_icon() }}Dashboard</a>
+                    <a href="{{ url_for('crawler_splash.crawlers_dashboard') }}">{{ navbar.dashboard_icon() }}Dashboard</a>
                     <a href="{{ url_for('crawler_splash.domains_explorer_' ~ filters.type, date_from=filters.date_from, date_to=filters.date_to) }}"><i class="fas fa-compass" aria-hidden="true"></i>Domain Explorer</a>
                 </div>
                 <a class="btn btn-primary" href="{{ url_for('crawler_splash.manual') }}"><span class="crawler-new-capture-icon" aria-hidden="true"><i class="fas fa-plus"></i><i class="fas fa-spider"></i></span>New Capture</a>

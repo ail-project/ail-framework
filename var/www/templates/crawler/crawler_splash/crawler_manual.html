@@ -422,8 +422,8 @@
     <script src="{{ url_for('static', filename='js/tags.js') }}"></script>
 </head>
 <body class="manual-capture-page">
-{% from 'crawler/menu_navbar.html' import new_capture_icon %}
-{% include 'nav_bar.html' %}
+{% import 'nav_bar.html' as navbar with context %}
+{{ navbar }}
 {% macro help_button(dialog, label) -%}
 <button class="capture-help-button" type="button" data-capture-help="{{ dialog }}" aria-label="{{ label }}" aria-haspopup="dialog">
     <i class="fas fa-question-circle" aria-hidden="true"></i>
@@ -446,7 +446,7 @@
 {% set start_target = form.get('url_to_crawl') or form.get('url', '') %}
 <main class="manual-capture" id="core_content">
     <header class="capture-heading">
-        <span class="capture-page-icon">{{ new_capture_icon() }}</span>
+        <span class="capture-page-icon">{{ navbar.new_capture_icon() }}</span>
         <h1>New capture</h1>
     </header>
 
@@ -675,7 +675,7 @@
         <footer class="capture-footer">
             <p class="capture-hint" id="capture-action-hint">{{ 'Opens a remote browser session.' if interactive else 'AIL processes this as a priority crawl in the background.' }}</p>
             <button class="capture-button capture-primary capture-submit" id="capture-submit" type="submit"{% if interactive and interactive_blocked %} disabled{% endif %}>
-                <span id="capture-submit-crawler-icon"{% if interactive %} hidden{% endif %}>{{ new_capture_icon() }}</span>
+                <span id="capture-submit-crawler-icon"{% if interactive %} hidden{% endif %}>{{ navbar.new_capture_icon() }}</span>
                 <span id="capture-submit-browser-icon" aria-hidden="true"{% if not interactive %} hidden{% endif %}>
                     <i class="fas fa-desktop"></i>
                     <i class="fas fa-spider"></i>

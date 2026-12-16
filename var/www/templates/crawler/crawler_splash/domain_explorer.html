@@ -1,5 +1,5 @@
 {% from 'crawler/domain_cards.html' import domain_card, screenshot_visibility %}
-{% from 'crawler/menu_navbar.html' import dashboard_icon %}
+{% import 'nav_bar.html' as navbar with context %}
 {% from 'crawler/results_pagination.html' import numbered_pages %}
 <!DOCTYPE html>
 <html lang="en">
@@ -442,7 +442,7 @@
     </style>
 </head>
 <body class="explorer-page">
-    {% include 'nav_bar.html' %}
+    {{ navbar }}
     {% set filters = dict(q=dict_data.query, date_from=dict_data.date_from, date_to=dict_data.date_to, size=dict_data.page_size, sort=dict_data.sort) %}
     <main class="explorer-content" id="core_content">
         <header class="heading">
@@ -466,7 +466,7 @@
             <nav class="header-actions" aria-label="Explorer navigation">
                 <a class="explorer-vanity" href="{{ url_for('crawler_splash.domains_explorer_vanity_clusters') }}"><i class="fas fa-dumbbell" aria-hidden="true"></i>Vanity explorer</a>
                 <a class="explorer-dashboard" href="{{ url_for('crawler_splash.crawlers_dashboard') }}">
-                    {{ dashboard_icon() }}Dashboard
+                    {{ navbar.dashboard_icon() }}Dashboard
                 </a>
             </nav>
         </header>
