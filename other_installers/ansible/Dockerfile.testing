@@ -1,15 +1,11 @@
-FROM ubuntu:latest
+# Runs the playbook on localhost in a clean Ubuntu container (without systemd: ail_install_service=false).
+#   docker build --rm -f Dockerfile.testing -t ail-testing .
+# Extra variables: docker build --build-arg EXTRA_VARS="ail_without_ocr=true ail_repo=... ail_version=..." ...
+FROM ubuntu:24.04
 
-# Install Ansible
-RUN apt-get -y update && \
-	apt-get -y install \
-		software-properties-common && \
-	apt-add-repository ppa:ansible/ansible && \
-	apt-get update && \
-	apt-get -y install ansible
+ARG EXTRA_VARS="ail_without_ocr=true"
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get -y install ansible sudo
 
-# Add the playbook
 ADD . /tmp/AIL-framework-ansible
-
-# Run the AIL role on localhost
-RUN ansible-playbook /tmp/AIL-framework-ansible/deployLocal.yml -c local
+RUN ansible-playbook /tmp/AIL-framework-ansible/deployLocal.yml -e "ail_install_service=false ail_enable_mcp=true ${EXTRA_VARS}"

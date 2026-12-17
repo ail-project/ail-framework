@@ -13,9 +13,14 @@ the out output of the Global module.
 ##################################
 # Import External packages
 ##################################
+import multiprocessing
 import os
 import sys
 import DomainClassifier.domainclassifier
+
+# Python >= 3.14 defaults to 'forkserver', DomainClassifier passes unpicklable objects (redis client) to its regex process
+if 'fork' in multiprocessing.get_all_start_methods():
+    multiprocessing.set_start_method('fork', force=True)
 
 sys.path.append(os.environ['AIL_BIN'])
 ##################################

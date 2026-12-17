@@ -1,0 +1,14 @@
+# TLS reverse proxy in front of AIL, shared by all the installers.
+# AIL_DOMAIN: public host name (for local tests: localhost, served with Caddy's internal CA)
+# AIL_UPSTREAM: address of the AIL web interface (HTTP, [Flask] tls = False)
+{$AIL_DOMAIN:localhost} {
+	encode zstd gzip
+	# @TLS@
+	reverse_proxy {$AIL_UPSTREAM:127.0.0.1:7000} {
+		# AIL reads the client address from X-Forwarded-For (ProxyFix, x_for=1)
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+		# MCP and OAuth responses must not be buffered
+		flush_interval -1
+	}
+}

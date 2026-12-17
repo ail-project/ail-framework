@@ -378,6 +378,87 @@
                             </div>
                         </div>
 
+                        {% if mcp_enabled %}
+                        <div class="card my-2 shadow-sm">
+                            <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                                <h3 class="section-title">My MCP connections</h3>
+                                {% if mcp_pat_enabled and mcp_token_scopes %}
+                                    <button class="btn btn-primary btn-sm" type="button" data-toggle="collapse" data-target="#mcp_token_form"><i class="fas fa-key"></i> New access token</button>
+                                {% endif %}
+                            </div>
+                            <div class="card-body">
+                                {% if mcp_pat_enabled and mcp_token_scopes %}
+                                    <div class="collapse mb-3" id="mcp_token_form">
+                                        <form method="post" action="{{ url_for('settings_b.settings_mcp_create_token') }}" class="border rounded p-3 bg-light">
+                                            <input type="hidden" name="next" value="profile">
+                                            <div class="form-row">
+                                                <div class="form-group col-md-6">
+                                                    <label for="mcp_token_name">Name</label>
+                                                    <input type="text" class="form-control" id="mcp_token_name" name="name" maxlength="100" placeholder="e.g. my agent" required>
+                                                </div>
+                                                <div class="form-group col-md-3">
+                                                    <label for="mcp_token_days">Expires</label>
+                                                    <select class="form-control" id="mcp_token_days" name="days">
+                                                        {% for days in mcp_token_days %}
+                                                            <option value="{{ days }}" {% if days == 30 %}selected{% endif %}>{% if days %}{{ days }} days{% else %}never{% endif %}</option>
+                                                        {% endfor %}
+                                                    </select>
+                                                </div>
+                                            </div>
+                                            <div class="mb-2">
+                                                {% for scope in mcp_token_scopes %}
+                                                    <div class="custom-control custom-checkbox">
+                                                        <input type="checkbox" class="custom-control-input" id="mcp_scope_{{ loop.index }}" name="scope" value="{{ scope.name }}" {% if scope.name == 'ail:read' %}checked{% endif %}>
+                                                        <label class="custom-control-label" for="mcp_scope_{{ loop.index }}"><code>{{ scope.name }}</code>{% if scope.destructive %} <span class="badge badge-danger">destructive</span>{% endif %} <span class="small text-muted">{{ scope.description }}</span></label>
+                                                    </div>
+                                                {% endfor %}
+                                            </div>
+                                            <button type="submit" class="btn btn-primary btn-sm">Create token</button>
+                                        </form>
+                                    </div>
+                                {% endif %}
+                                {% for category, message in get_flashed_messages(with_categories=true, category_filter=['mcp-info', 'mcp-warning']) %}
+                                    <div class="alert alert-{{ category|replace('mcp-', '') }}" role="alert">{{ message }}</div>
+                                {% endfor %}
+                                {% if mcp_grants %}
+                                    <table class="table table-sm table-hover mb-0">
+                                        <thead>
+                                            <tr>
+                                                <th>Name</th>
+                                                <th>Type</th>
+                                                <th>Scopes</th>
+                                                <th>Created</th>
+                                                <th>Last used</th>
+                                                <th>Expires</th>
+                                                <th></th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {% for grant in mcp_grants %}
+                                                <tr>
+                                                    <td>{{ grant['client_name'] }}</td>
+                                                    <td>{% if grant['type'] == 'pat' %}<span class="badge badge-info">access token</span>{% else %}<span class="badge badge-light border">OAuth</span>{% endif %}</td>
+                                                    <td>{% for scope in grant['scopes'] %}<span class="badge badge-{{ 'danger' if scope in ['ail:delete', 'ail:admin'] else 'secondary' }}">{{ scope }}</span> {% endfor %}</td>
+                                                    <td>{{ grant['created_at'] | mcp_datetime }}</td>
+                                                    <td>{{ grant['last_used'] | mcp_datetime }}</td>
+                                                    <td>{% if grant['type'] == 'pat' %}{% if grant['expires_at'] %}{{ grant['expires_at'] | mcp_datetime }}{% else %}never{% endif %}{% else %}-{% endif %}</td>
+                                                    <td class="text-right">
+                                                        <form method="post" action="{{ url_for('settings_b.settings_mcp_revoke_own_grant') }}">
+                                                            <input type="hidden" name="grant_id" value="{{ grant['grant_id'] }}">
+                                                            <button type="submit" class="btn btn-sm btn-outline-danger"><i class="fas fa-unlink"></i> Revoke</button>
+                                                        </form>
+                                                    </td>
+                                                </tr>
+                                            {% endfor %}
+                                        </tbody>
+                                    </table>
+                                {% else %}
+                                    <div class="text-muted">No AI agent or access token is connected to your account.</div>
+                                {% endif %}
+                            </div>
+                        </div>
+                        {% endif %}
+
                         <div class="card my-2 shadow-sm">
                             <div class="card-header bg-white d-flex justify-content-between align-items-center">
                                 <h3 class="section-title">Rulezet Connector</h3>
