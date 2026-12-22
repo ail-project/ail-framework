@@ -5,6 +5,7 @@ import os
 import sys
 
 from datetime import datetime
+from functools import cache
 from io import BytesIO
 from PIL import Image
 from PIL import ImageDraw
@@ -286,36 +287,49 @@ def create(obj_id, detections, tags=[]):
         if obj_id:
             return obj
 
-# TODO preload languages
-def extract_text(image_path, languages, threshold=0.2):
-    import easyocr
-    reader = easyocr.Reader(languages, verbose=False)
-    texts = reader.readtext(image_path)
-    # print(texts)
-    extracted = []
-    for bbox, text, score in texts:
-        if score > threshold:
-            extracted.append((bbox, text))
-    return extracted
+
+class InvalidOcrImage(ValueError):
+    """The input image could not be decoded."""
 
 
-def get_ocr_languages():
-    return {'af', 'ar', 'as', 'az', 'be', 'bg', 'bh', 'bs', 'cs', 'cy', 'da', 'de', 'en', 'es', 'et', 'fa', 'fr', 'ga', 'hi', 'hr', 'hu', 'id', 'is', 'it', 'ja', 'kn', 'ko', 'ku', 'la', 'lt', 'lv', 'mi', 'mn', 'mr', 'ms', 'mt', 'ne', 'nl', 'no', 'oc', 'pi', 'pl', 'pt', 'ro', 'ru', 'sk', 'sl', 'sq', 'sr', 'sv', 'sw', 'ta', 'te', 'th', 'tl', 'tr', 'ug', 'uk', 'ur', 'uz', 'vi', 'zh'}
+@cache
+def _ocr_reader():
+    # Keep model loading out of web processes and reuse one reader per OCR worker.
+    import indra_ocr
+
+    return indra_ocr.load(math=False)
 
 
-def sanityze_ocr_languages(languages, ocr_languages=None):
-    langs = set()
-    if not ocr_languages:
-        ocr_languages = get_ocr_languages()
-    for lang in languages:
-        if lang in ocr_languages:
-            if lang == 'zh':
-                langs.add('ch_sim')
-            elif lang == 'sr':
-                langs.add('rs_latin')
-            else:
-                langs.add(lang)
-    return langs
+def _image_box(box, rotation, width, height):
+    """Map Indra's upright line rectangle to the original image used by AIL."""
+    x0, y0, x1, y1 = box
+    if rotation == 90:
+        x0, y0, x1, y1 = y0, height - x1, y1, height - x0
+    elif rotation == 180:
+        x0, y0, x1, y1 = width - x1, height - y1, width - x0, height - y0
+    elif rotation == 270:
+        x0, y0, x1, y1 = width - y1, x0, width - y0, x1
+    x0, x1 = (max(0, min(width - 1, round(x))) for x in (x0, x1))
+    y0, y1 = (max(0, min(height - 1, round(y))) for y in (y0, y1))
+    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+
+def extract_text(image_path, threshold=0.2):
+    import cv2
+
+    # Stored images have no extension. Keep the same pixel orientation as the PIL overlay.
+    try:
+        gray = cv2.imread(str(image_path), cv2.IMREAD_GRAYSCALE | cv2.IMREAD_IGNORE_ORIENTATION)
+    except cv2.error as error:
+        raise InvalidOcrImage('Unable to decode the image for OCR.') from error
+    if gray is None:
+        raise InvalidOcrImage('Unable to decode the image for OCR.')
+
+    height, width = gray.shape
+    page = _ocr_reader().ocr(gray)
+    return [(_image_box(line.box, page.rotation, width, height), line.text)
+            for line in page.lines if line.conf > threshold and line.text.strip()]
+
 
 class Ocrs(AbstractDaterangeObjects):
     """

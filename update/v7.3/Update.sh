@@ -5,7 +5,18 @@ set -eu
 : "${AIL_BIN:?}" "${AIL_FLASK:?}" "${AIL_REDIS:?}" "${AIL_KVROCKS:?}"
 ail_python="$AIL_HOME/AILENV/bin/python"
 
-"$ail_python" -m pip install Pillow
+"$ail_python" -m pip install Pillow 'indra-ocr>=1.3.1'
+
+if ! command -v 7z >/dev/null && ! command -v 7zz >/dev/null; then
+    if command -v apt-get >/dev/null; then
+        sudo apt-get install -y 7zip
+    elif command -v yum >/dev/null; then
+        sudo yum install -y 7zip
+    else
+        echo 'Install 7-Zip (7z or 7zz) on the submission worker.' >&2
+        exit 1
+    fi
+fi
 
 check_pdf_tools() {
     PYTHONPATH="$AIL_BIN${PYTHONPATH:+:$PYTHONPATH}" "$ail_python" - <<'PY'

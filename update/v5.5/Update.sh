@@ -20,12 +20,6 @@ wait
 # SUBMODULES #
 git submodule update
 
-echo ""
-echo -e $GREEN"Updating python packages ..."$DEFAULT
-echo ""
-pip install -U easyocr
-
-
 bash ${AIL_BIN}/LAUNCH.sh -lrv
 bash ${AIL_BIN}/LAUNCH.sh -lkv
 
