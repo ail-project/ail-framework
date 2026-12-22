@@ -1,0 +1,30 @@
+{% extends 'submit/submission_layout.html' %}
+{% set action = 'Remove entry' if entry else 'Delete dataset' %}
+{% block title %}{{ action }} · {{ meta.name }}{% endblock %}
+{% block content %}
+<nav aria-label="Dataset location" class="mb-3 text-break">
+    <a href="{{ url_for('.datasets') }}">Datasets</a> /
+    {% if deleting %}{{ meta.name }}{% else %}<a href="{{ url_for('.dataset', dataset_id=meta.id) }}">{{ meta.name }}</a>{% endif %}
+</nav>
+<form class="submit-panel" method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    <h1 class="mb-3">{{ action }}?</h1>
+    {% if entry %}
+        <p class="text-break">Remove <strong>{{ entry.get_path() }}</strong> from <strong>{{ meta.name }}</strong>?</p>
+        <p>Only this occurrence will be removed. Other copies and linked AIL objects will remain available.</p>
+        {% if entry.get_children(nb=1) %}
+            <p>Its children will remain under a folder named <strong>[Removed]</strong> until you remove the last child.</p>
+        {% endif %}
+    {% else %}
+        {% if deleting %}
+            <p class="text-break">Deletion of <strong>{{ meta.name }}</strong> has started. If it was interrupted, confirm again to finish removing the inventory.</p>
+        {% else %}
+            <p class="text-break">This will permanently delete <strong>{{ meta.name }}</strong> and its entire inventory
+                ({{ meta.stats.entries }} {{ 'entry' if meta.stats.entries == 1 else 'entries' }}). Pending imports into this dataset may fail.</p>
+        {% endif %}
+        <p>Linked AIL objects, other datasets and private submission receipts will remain available.</p>
+    {% endif %}
+    <button class="btn btn-danger" type="submit" name="confirm" value="{{ entry.uuid if entry else meta.id }}">{{ action }}</button>
+    <a class="btn btn-link" href="{{ cancel }}">{{ 'Back to datasets' if deleting else 'Cancel' }}</a>
+</form>
+{% endblock %}

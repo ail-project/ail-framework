@@ -14,12 +14,11 @@ if 'AIL_BIN' not in os.environ:
 sys.path.append(os.environ['AIL_BIN'])
 
 # Stub optional runtime dependencies so module_extractor can be imported in CI-lite envs.
-if 'yara' not in sys.modules:
-    sys.modules['yara'] = types.SimpleNamespace(CALLBACK_CONTINUE=0, CALLBACK_MATCHES=1, Error=Exception)
+stubs = {'yara': types.SimpleNamespace(CALLBACK_CONTINUE=0, CALLBACK_MATCHES=1, Error=Exception)}
 
 stub_ail_users = types.ModuleType('lib.ail_users')
 stub_ail_users.get_user_org = lambda _user_id: 'org-1'
-sys.modules.setdefault('lib.ail_users', stub_ail_users)
+stubs['lib.ail_users'] = stub_ail_users
 
 stub_objects_pkg = types.ModuleType('lib.objects')
 stub_ail_objects = types.SimpleNamespace(get_object=lambda *_args, **_kwargs: None)
@@ -36,22 +35,22 @@ class _Title:
 
 stub_titles.Title = _Title
 stub_objects_pkg.ail_objects = stub_ail_objects
-sys.modules.setdefault('lib.objects', stub_objects_pkg)
-sys.modules.setdefault('lib.objects.Titles', stub_titles)
+stubs['lib.objects'] = stub_objects_pkg
+stubs['lib.objects.Titles'] = stub_titles
 
 stub_exceptions = types.ModuleType('lib.exceptions')
 stub_exceptions.TimeoutException = RuntimeError
-sys.modules.setdefault('lib.exceptions', stub_exceptions)
+stubs['lib.exceptions'] = stub_exceptions
 
 stub_corr = types.ModuleType('lib.correlations_engine')
 stub_corr.get_correlation_by_correl_type = lambda *_args, **_kwargs: []
-sys.modules.setdefault('lib.correlations_engine', stub_corr)
+stubs['lib.correlations_engine'] = stub_corr
 
 stub_regex = types.ModuleType('lib.regex_helper')
 stub_regex.generate_redis_cache_key = lambda _name: 'extractor-test-key'
 stub_regex.regex_finditer = lambda *_args, **_kwargs: []
 stub_regex.regex_escape = lambda value: value
-sys.modules.setdefault('lib.regex_helper', stub_regex)
+stubs['lib.regex_helper'] = stub_regex
 
 
 class _FakeRedis:
@@ -81,7 +80,7 @@ class _FakeConfigLoader:
 
 stub_cfg = types.ModuleType('lib.ConfigLoader')
 stub_cfg.ConfigLoader = _FakeConfigLoader
-sys.modules.setdefault('lib.ConfigLoader', stub_cfg)
+stubs['lib.ConfigLoader'] = stub_cfg
 
 stub_tracker = types.ModuleType('lib.Tracker')
 stub_tracker.Tracker = lambda uuid: None
@@ -90,7 +89,7 @@ stub_tracker.get_obj_trackers = lambda *_args, **_kwargs: []
 stub_tracker.get_obj_retro_hunts = lambda *_args, **_kwargs: []
 stub_tracker.get_tracked_typosquatting_domains = lambda *_args, **_kwargs: []
 stub_tracker.is_tracker = lambda _uuid: True
-sys.modules.setdefault('lib.Tracker', stub_tracker)
+stubs['lib.Tracker'] = stub_tracker
 
 
 def _stub_module_class(module_name, class_name):
@@ -108,15 +107,13 @@ def _stub_module_class(module_name, class_name):
     return mod
 
 
-sys.modules.setdefault('modules.CreditCards', _stub_module_class('modules.CreditCards', 'CreditCards'))
-sys.modules.setdefault('modules.Iban', _stub_module_class('modules.Iban', 'Iban'))
-sys.modules.setdefault('modules.Mail', _stub_module_class('modules.Mail', 'Mail'))
-sys.modules.setdefault('modules.Onion', _stub_module_class('modules.Onion', 'Onion'))
-sys.modules.setdefault('modules.Phone', _stub_module_class('modules.Phone', 'Phone'))
-sys.modules.setdefault('modules.Tools', _stub_module_class('modules.Tools', 'Tools'))
-sys.modules['modules.Tools'].Tools.get_tools = lambda self: []
+for name in ('CreditCards', 'Iban', 'Mail', 'Onion', 'Phone', 'Tools'):
+    stubs[f'modules.{name}'] = _stub_module_class(f'modules.{name}', name)
+stubs['modules.Tools'].Tools.get_tools = lambda self: []
 
-module_extractor = importlib.import_module('lib.module_extractor')
+# Keep the model integration tests independent of collection order.
+with patch.dict(sys.modules, stubs):
+    module_extractor = importlib.import_module('lib.module_extractor')
 
 
 class FakeObj:

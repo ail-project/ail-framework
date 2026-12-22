@@ -2,15 +2,31 @@
 # -*-coding:UTF-8 -*
 
 import os
+import secrets
 import sys
 
 from functools import wraps
 from flask_login import LoginManager, current_user, logout_user, login_required
 
-from flask import make_response, current_app
+from flask import abort, current_app, make_response, request, session
 
 login_manager = LoginManager()
 login_manager.login_view = 'root.role'
+
+
+def form_csrf_token(scope):
+    key = f'{scope}_csrf'
+    if key not in session:
+        session[key] = secrets.token_urlsafe(32)
+    return session[key]
+
+
+def validate_form_csrf(scope):
+    expected = session.get(f'{scope}_csrf')
+    supplied = request.form.getlist('csrf_token')
+    if not expected or len(supplied) != 1 or not secrets.compare_digest(expected.encode(), supplied[0].encode()):
+        abort(403)
+
 
 ###############################################################
 ###############          FLASK CACHE         ##################

@@ -6,19 +6,19 @@
 # Import External packages
 ##################################
 import os
-import secrets
 from datetime import datetime, timezone
 
 # Flask
-from flask import Blueprint, Request, abort, redirect, render_template, request, session, url_for
+from flask import Blueprint, Request, abort, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from werkzeug.wsgi import get_input_stream
 
 ##################################
 # Import Project packages
 ##################################
-from Role_Manager import login_user_no_api, no_cache
-from lib import submissions
+from Role_Manager import form_csrf_token, login_read_only, login_user_no_api, no_cache, validate_form_csrf
+from lib import ail_core, submissions
+from lib.objects import Datasets
 
 # ============ VARIABLES ============
 submit = Blueprint('submit', __name__, template_folder=os.path.join(os.environ['AIL_FLASK'], 'templates/submit'))
@@ -28,7 +28,7 @@ submit = Blueprint('submit', __name__, template_folder=os.path.join(os.environ['
 def _set_upload_limits():
     # Allow for multipart headers and UTF-8 form encoding before parsing the form.
     text_form_limit = submissions.TEXT_LIMIT * (3 if request.mimetype == 'application/x-www-form-urlencoded' else 1)
-    limit = max(text_form_limit, submissions.PDF_LIMIT, submissions.IMAGE_LIMIT) + 65536
+    limit = max(text_form_limit, submissions.FILE_LIMIT) + 65536
     if request.content_length is not None and request.content_length > limit:
         abort(413)
     request.max_form_memory_size = text_form_limit + 65536
@@ -38,26 +38,29 @@ def _set_upload_limits():
         request.environ['wsgi.input'] = get_input_stream(request.environ, max_content_length=limit)
 
 
-def _validate_csrf():
-    supplied = request.form.get('csrf_token', '')
-    if not session.get('submit_csrf') or not secrets.compare_digest(session['submit_csrf'].encode(), supplied.encode()):
-        abort(403)
-
-
 # ============ FUNCTIONS ============
 
 def _create_submission(owner):
-    if set(request.form) - {'paste_content', 'csrf_token'} or set(request.files) - {'file'}:
-        raise ValueError('Only text or a file can be submitted.')
-    if len(request.files.getlist('file')) > 1 or len(request.form.getlist('paste_content')) > 1:
-        raise ValueError('Submit one input at a time.')
-    return submissions.create(owner, request.form.get('paste_content', ''), request.files.get('file'))
+    allowed = {'paste_content', 'csrf_token', 'dataset', 'parent', 'dataset_name', 'archive_password'}
+    if set(request.form) - allowed or set(request.files) - {'file'} or any(len(request.form.getlist(field)) > 1 for field in allowed):
+        raise ValueError('Unexpected or repeated submission fields.')
+    return submissions.submit(owner, request.form.get('paste_content', ''), request.files.getlist('file'),
+                              archive_password=request.form.get('archive_password', ''),
+                              dataset_id=request.form.get('dataset', ''), parent=request.form.get('parent', ''), name=request.form.get('dataset_name', ''))
 
 
 def _submission_form(error=None):
-    if 'submit_csrf' not in session:
-        session['submit_csrf'] = secrets.token_urlsafe(32)
-    return render_template('submit_items.html', error=error, csrf=session['submit_csrf'],
+    fields = request.form if request.method == 'POST' else request.args
+    try:
+        target = submissions.destination(current_user.get_user_id(), fields.get('dataset'), fields.get('parent'))
+    except ValueError:
+        if not error:
+            abort(404)
+        target = None
+    return render_template('submit_items.html', error=error, csrf=form_csrf_token('submit'), target=target,
+                           max_uploads=submissions.MAX_UPLOADS, max_entries=submissions.ARCHIVE_MAX_ENTRIES,
+                           max_depth=submissions.ARCHIVE_MAX_DEPTH, batch_limit=submissions.FILE_LIMIT,
+                           archive_suffixes=submissions.ARCHIVE_SUFFIXES, expanded_limit=submissions.ARCHIVE_MAX_SIZE or submissions.FILE_LIMIT,
                            text_formats=sorted(submissions.TEXT_FORMATS), text_limit=submissions.TEXT_LIMIT,
                            image_limit=submissions.IMAGE_LIMIT, pdf_limit=submissions.PDF_LIMIT)
 
@@ -71,8 +74,8 @@ def _history(all_users=False):
 
 
 @submit.app_template_filter('submission_time')
-def submission_time(milliseconds):
-    return datetime.fromtimestamp(int(milliseconds) / 1000, timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
+def submission_time(timestamp):
+    return datetime.fromtimestamp(int(timestamp), timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
 
 
 # ============= ROUTES ==============
@@ -108,7 +111,7 @@ def all_submissions():
 @login_user_no_api
 def create():
     _set_upload_limits()
-    _validate_csrf()
+    validate_form_csrf('submit')
     try:
         job_id = _create_submission(current_user.get_user_id())
     except ValueError as err:
@@ -124,6 +127,33 @@ def result(job_id):
     data = submissions.result(str(job_id), current_user.get_user_id(), current_user.is_admin())
     if data is None:
         abort(404)
-    if request.args.get('fragment') == '1':
-        return render_template('submission_findings.html', job=data)
     return render_template('submission_result.html', job=data)
+
+
+@submit.get('/submit/status')
+@login_required
+@login_read_only
+@no_cache
+def status():
+    """Poll exactly one private submission or one public dataset."""
+    if len(request.args) != 1:
+        abort(400)
+    kind = next(iter(request.args))
+    if kind not in ('submission', 'dataset') or len(request.args.getlist(kind)) != 1:
+        abort(400)
+    uid = request.args[kind]
+    if not ail_core.is_valid_uuid_v4(uid, canonical=True):
+        abort(400)
+    if kind == 'submission':
+        if not current_user.is_in_role('user_no_api'):
+            abort(403)
+        data = submissions.status(uid, current_user.get_user_id(), current_user.is_admin())
+        if data is None:
+            abort(404)
+        return jsonify(data)
+
+    dataset = Datasets.Dataset(uid)
+    if not dataset.exists():
+        abort(404)
+    activity = submissions.dataset_activity([dataset.id])
+    return jsonify(activity.get(dataset.id, {'status': 'Idle'}))

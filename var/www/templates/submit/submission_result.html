@@ -15,35 +15,199 @@
 </style>
 {% endblock %}
 {% block content %}
+{% set pending = job.status in ('Queued', 'Analyzing') %}
+{% set is_dataset = job.kind == 'dataset' %}
+{% macro module_route(parent, branches) %}
+    <div class="module-route">
+        <strong class="text-break">{{ parent }}</strong>
+        <span aria-label="{{ 'processed by' if job.activity_scope == 'object' else 'sends work to' }}">→</span>
+        <div class="module-branches">
+            {% for origin, module, state in branches %}
+                <span class="module-node {{ state }}">{{ module }} · {{ state }}</span>
+            {% endfor %}
+        </div>
+    </div>
+{% endmacro %}
+{% macro count(field) %}<span data-count="{{ field }}">{{ job.counts[field] }}</span>{% endmacro %}
+
 <a href="{{ url_for('.my_submissions') }}">My submissions</a>
 {% if current_user.is_admin() %}<span aria-hidden="true"> / </span><a href="{{ url_for('.all_submissions') }}">All submissions</a>{% endif %}
 <h1 class="mt-3">{{ job.name }}</h1>
 <p class="text-muted">{{ 'PDF' if job.kind == 'pdf' else job.kind|capitalize }} · {{ job.owner }} · <time>{{ job.created|submission_time }}</time></p>
-<div id="submission-findings">{% include 'submission_findings.html' %}</div>
+
+<section class="submit-panel" data-state="{{ job.status }}">
+    <div class="d-flex align-items-center justify-content-between">
+        <h2 class="mb-0">{{ 'Dataset import' if is_dataset else 'Analysis' }}</h2>
+        <span class="submit-state {{ job.status }}" role="status">{{ job.status }}</span>
+    </div>
+    {% if pending %}
+        <p id="submission-message" class="mt-3 mb-0"{% if not job.message %} hidden{% endif %}>{{ job.message }}</p>
+        {% if not is_dataset %}
+            <template id="module-route">{{ module_route('', []) }}</template>
+            <div class="mt-3" id="module-activity" aria-label="Live module activity"{% if not job.activity %} hidden{% endif %}>
+                {% for parent, branches in job.activity|groupby(0) %}{{ module_route(parent, branches) }}{% endfor %}
+            </div>
+        {% endif %}
+    {% endif %}
+    <div id="submission-errors">
+        {% for error in job.errors %}<p class="alert alert-danger mt-3 mb-0">{{ error }}</p>{% endfor %}
+    </div>
+    {% if is_dataset %}
+        {% set counts = job.counts %}
+        <div id="import-progress"{% if not counts.entries %} hidden{% endif %}>
+            <p class="mt-3 mb-1">{{ count('processed') }} of {{ count('entries') }} entries processed</p>
+            <progress class="w-100" value="{{ counts.processed }}" max="{{ counts.entries or 1 }}" aria-label="Import progress"></progress>
+            <p class="mt-2">{{ count('linked') }} newly linked · {{ count('reused') }} reused · {{ count('unlinked') }} inventory only · {{ count('failed') }} file errors</p>
+            <p id="unlinked-note" class="text-muted"{% if not counts.unlinked %} hidden{% endif %}>Unsupported files and files above the analysis limits keep their names and hashes. AIL discards their contents.</p>
+        </div>
+        {% if job.dataset_id and job.errors and counts.processed %}
+            <p>You can review the imported entries and add corrected files separately.</p>
+        {% endif %}
+        {% if job.dataset_id or pending %}
+            <div id="dataset-links"{% if not job.dataset_id %} hidden{% endif %}>
+                <a class="btn btn-primary mt-2 mr-2" href="{{ url_for('objects_browse.dataset', dataset_id=job.target_id) }}">Browse dataset</a>
+                <a class="btn btn-outline-secondary mt-2" href="{{ url_for('objects_browse.dataset', dataset_id=job.target_id, submission=job.uuid) }}">View this import</a>
+            </div>
+        {% elif job.status == 'Ready' or (job.status == 'Failed' and counts.processed) %}
+            <p class="mt-3 mb-0">The dataset is no longer available.</p>
+        {% endif %}
+    {% else %}
+        <p id="submission-note" class="mt-3 mb-0"{% if not job.note %} hidden{% endif %}>{{ job.note or '' }}</p>
+        {% if job.known %}<p class="mt-3 mb-0">This object was already in AIL when you submitted it.</p>{% endif %}
+        {% if pending or job.root_url %}
+            <a id="original-object" class="mt-3"{% if job.root_url %} href="{{ job.root_url }}"{% else %} hidden{% endif %}>{{ 'Open PDF/A' if job.kind == 'pdf' else 'Open original ' ~ job.kind ~ ' object' }}</a>
+        {% endif %}
+    {% endif %}
+</section>
+
+{% if not is_dataset %}
+    <section class="submit-panel">
+        <h2>{{ 'Findings so far' if pending else 'Findings' }}</h2>
+        {% if job.tags %}
+            {% from 'tags/chip.html' import tag_collection %}
+            <h3 class="h6 mt-3">Tags</h3>
+            {{ tag_collection(job.tags) }}
+        {% endif %}
+        {% if job.text %}
+            <h3 class="h6 mt-3">Text preview</h3>
+            <pre>{{ job.text }}</pre>
+        {% endif %}
+        {% if job.objects %}
+            <h3 class="h6 mt-3">Related objects</h3>
+            <ul class="findings-list">
+                {% for obj in job.objects %}
+                    <li>{{ obj.type }} · <a href="{{ obj.url }}">{{ obj.id }}</a></li>
+                {% endfor %}
+            </ul>
+        {% endif %}
+        {% if job.similar is not none %}
+            <h3 class="h6 mt-3">Similar images</h3>
+            {% if job.similar %}
+                <ul class="findings-list">
+                    {% for image in job.similar %}
+                        <li><a href="{{ image.url }}">{{ image.id }}</a></li>
+                    {% endfor %}
+                </ul>
+            {% else %}
+                <p>No similar images found.</p>
+            {% endif %}
+        {% endif %}
+        {% if not (job.tags or job.text or job.objects) and job.similar is none %}
+            <p class="mb-0 text-muted">{{ 'Waiting for findings.' if pending else 'No findings available.' }}</p>
+        {% endif %}
+    </section>
+{% endif %}
+
+{% if pending %}
 <p role="status" id="refresh-message" class="small text-muted"></p>
-<script>
-    const findings = document.getElementById('submission-findings');
+<script type="module">
+    import {pollStatus} from {{ url_for('static', filename='js/submit-refresh.js')|tojson }};
+
     const refreshMessage = document.getElementById('refresh-message');
-    const resultURL = {{ url_for('.result', job_id=job.uuid, fragment=1)|tojson }};
-    let previous = '';
-    function pending() {
-        return ['Queued', 'Analyzing'].includes(findings.querySelector('[data-state]').dataset.state);
+    const panel = document.querySelector('[data-state]');
+    let previous;
+
+    function updateText(id, text) {
+        const element = document.getElementById(id);
+        element.textContent = text || '';
+        element.hidden = !text;
     }
-    async function refresh() {
-        try {
-            const response = await fetch(resultURL, {cache: 'no-store'});
-            if (!response.ok || response.redirected) throw new Error();
-            const fragment = await response.text();
-            if (fragment !== previous) {
-                findings.innerHTML = fragment;
-                previous = fragment;
-            }
-            refreshMessage.textContent = '';
-        } catch {
-            refreshMessage.textContent = 'Waiting to reconnect for updates.';
+
+    function updateImport({counts, dataset_id}) {
+        const progress = document.querySelector('#import-progress progress');
+        progress.max = counts.entries || 1;
+        progress.value = counts.processed;
+        for (const field of document.querySelectorAll('[data-count]')) {
+            field.textContent = counts[field.dataset.count];
         }
-        if (pending()) window.setTimeout(refresh, refreshMessage.textContent ? 5000 : 1500);
+        document.getElementById('import-progress').hidden = !counts.entries;
+        document.getElementById('unlinked-note').hidden = !counts.unlinked;
+        document.getElementById('dataset-links').hidden = !dataset_id;
     }
-    if (pending()) window.setTimeout(refresh, 1500);
+
+    function updateAnalysis(data) {
+        updateText('submission-note', data.note);
+        if (data.root_url) {
+            const link = document.getElementById('original-object');
+            link.href = data.root_url;
+            link.hidden = false;
+        }
+        const activity = document.getElementById('module-activity');
+        const template = document.getElementById('module-route');
+        activity.replaceChildren();
+        activity.hidden = !data.activity.length;
+        let parent, route;
+        for (const [origin, module, state] of data.activity) {
+            if (origin !== parent) {
+                parent = origin;
+                route = template.content.firstElementChild.cloneNode(true);
+                route.querySelector('strong').textContent = origin;
+                route.querySelector('span').ariaLabel = data.activity_scope === 'object' ? 'processed by' : 'sends work to';
+                activity.append(route);
+            }
+            const node = document.createElement('span');
+            node.classList.add('module-node', state);
+            node.textContent = module + ' · ' + state;
+            route.querySelector('.module-branches').append(node);
+        }
+    }
+
+    pollStatus({{ url_for('.status', submission=job.uuid)|tojson }}, (data, unavailable) => {
+        if (!data) {
+            refreshMessage.textContent = unavailable ? 'Submission updates are unavailable.' : 'Waiting to reconnect for updates.';
+            return !unavailable;
+        }
+        refreshMessage.textContent = '';
+        if (data.status === 'Ready' || data.status === 'Failed') {
+            // Load final findings once. The completed page does not start another poll.
+            window.location.reload();
+            return false;
+        }
+        const snapshot = JSON.stringify(data);
+        if (snapshot === previous) {
+            return true;
+        }
+        previous = snapshot;
+        const badge = panel.querySelector('.submit-state');
+        badge.classList.replace(panel.dataset.state, data.status);
+        panel.dataset.state = data.status;
+        badge.textContent = data.status;
+        updateText('submission-message', data.message);
+        const errors = document.getElementById('submission-errors');
+        errors.replaceChildren();
+        for (const error of data.errors) {
+            const line = document.createElement('p');
+            line.className = 'alert alert-danger mt-3 mb-0';
+            line.textContent = error;
+            errors.append(line);
+        }
+        if (data.counts) {
+            updateImport(data);
+        } else {
+            updateAnalysis(data);
+        }
+        return true;
+    });
 </script>
+{% endif %}
 {% endblock %}

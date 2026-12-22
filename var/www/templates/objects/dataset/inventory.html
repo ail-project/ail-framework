@@ -1,0 +1,313 @@
+{% extends 'submit/submission_layout.html' %}
+{% from 'objects/dataset/activity.html' import badge, watch %}
+{% from 'forums_explorer/forum_macros.html' import forum_investigations_menu %}
+{% from 'tags/chip.html' import tag_collection, edit_tag_badge %}
+{% block title %}{{ meta.name }} · Datasets{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/forum.css') }}">
+<style>
+    .inventory-heading {display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.75rem}
+    .inventory-heading h1 {margin:0; font-weight:650; color:#203b4a}
+    .inventory-actions {display:flex; align-items:center; flex-wrap:wrap; gap:.5rem .75rem}
+    .inventory-description {white-space:pre-line}
+    .inventory-heading .btn-primary, .inventory-search .btn-primary {background:#155e75; border-color:#155e75}
+    .inventory-toolbar {display:flex; align-items:flex-end; flex-wrap:wrap; gap:1rem 2rem; margin-bottom:1.2rem}
+    .inventory-views {display:inline-flex; border:1px solid #b6c8d1; border-radius:.35rem; padding:.15rem; background:#f5f8fa}
+    .inventory-views a {padding:.25rem .75rem; border-radius:.25rem; font-weight:500; color:#385365}
+    .inventory-views a[aria-current] {background:#155e75; color:white}
+    .inventory-search {flex:1 1 40rem; display:flex; align-items:flex-end; flex-wrap:wrap; gap:.75rem 1rem}
+    .inventory-search .search-name {flex:2 1 16rem; min-width:0}
+    .inventory-search .search-type {flex:1 1 10rem; min-width:0; max-width:18rem}
+    .inventory-search label {font-size:.875rem; font-weight:500; margin-bottom:.3rem}
+    .inventory-search .search-options {display:flex; align-items:center; gap:1rem; min-height:38px; flex-wrap:wrap}
+    .inventory-search .search-options label {margin:0}
+    .inventory-search .search-options input {vertical-align:middle; accent-color:#155e75}
+    .inventory-summary {display:flex; flex-wrap:wrap; align-items:center; gap:1rem 3rem; margin:1.1rem 0 1.4rem}
+    .inventory-counts {display:flex; gap:.75rem clamp(1.25rem, 2.5vw, 3rem); flex-wrap:wrap; color:#516772}
+    .inventory-breakdown {flex:1 1 24rem}
+    .inventory-counts strong {display:block; font-size:1.3rem; line-height:1.25; color:#203b4a}
+    .inventory-findings {display:flex; flex-wrap:wrap; gap:.3rem 1rem; margin-top:.35rem; color:#385365}
+    .inventory-location {display:flex; align-items:center; gap:.5rem .85rem; flex-wrap:wrap; border-top:1px solid #dee5ea; padding:.8rem 0}
+    .inventory-location nav {flex:1; min-width:0; overflow-wrap:anywhere}
+    .inventory-location [aria-current] {color:#203b4a; font-weight:600}
+    .inventory-location .entry-total {font-size:.875rem; color:#516772}
+    .inventory-location a {color:#126077}
+    .inventory-location .up {padding-right:.8rem; border-right:1px solid #ccd7e1}
+    .inventory-table thead {background:#f5f8fa; color:#435c6a; font-size:.875rem}
+    .inventory-table .entry-icon {color:#607987; width:1.6rem}
+    .inventory-table .entry-container .entry-icon {color:#17677d}
+    .inventory-table a.entry-container {font-weight:600}
+    .inventory-table .entry-container .fa-chevron-right {font-size:.7rem; margin-left:.45rem}
+    .inventory-table details {font-size:.8rem; color:#516772}
+    .inventory-table code {color:inherit; white-space:normal; overflow-wrap:anywhere}
+    .inventory-table .entry-name {min-width:12rem; width:48%}
+    .inventory-table .entry-name details {margin-left:1.6rem}
+    .inventory-table summary {width:fit-content; cursor:pointer}
+    .inventory-table .entry-action {white-space:nowrap; text-align:right}
+    .inventory-table .entry-path {font-size:.8rem; margin-top:.25rem; color:#516772; overflow-wrap:anywhere}
+    .inventory-table .entry-path a {color:inherit; font-weight:400}
+    .inventory-table .entry-copies {display:inline-block; font-size:.8rem; padding:.1rem .4rem; border-radius:.25rem; background:#e4f2f5}
+    .inventory-counts a {color:#126077; text-decoration:underline; text-underline-offset:.2rem}
+    .inventory-table a, .inventory-heading a:not(.btn):not(.dropdown-item) {color:#126077; font-weight:500}
+    @media (min-width: 1200px) {
+        .inventory-breakdown {border-left:1px solid #ccd7e1; padding-left:2rem}
+    }
+    @media (max-width: 991.98px) {
+        .inventory-toolbar {gap:.8rem; align-items:center; justify-content:space-between; margin-bottom:.8rem}
+        .inventory-search {flex-basis:100%}
+    }
+    @media (max-width: 767.98px) {
+        .inventory-counts {display:grid; width:100%; grid-template-columns:repeat(3, 1fr); gap:.85rem; font-size:.875rem}
+        .inventory-views {flex:1; min-width:12rem}
+        .inventory-views a {flex:1; text-align:center; font-size:.9rem; padding:.35rem .25rem}
+        .inventory-search .search-name, .inventory-search .search-type {flex-basis:100%; max-width:none}
+        .inventory-search .search-options {gap:.6rem; width:100%}
+        .inventory-search .search-options label {margin-right:auto}
+        .inventory-location nav {flex-basis:100%; order:-1}
+        .inventory-location .up {border:0}
+        .inventory-location .entry-total {margin-left:auto}
+        .submit .inventory-table tr {border-top:1px solid #dee2e6}
+        .submit .inventory-table td.entry-name {grid-column:1 / -1; min-width:0; width:auto}
+        .submit .inventory-table td:nth-child(3) {grid-column:1}
+        .submit .inventory-table td.entry-action {grid-column:2}
+        .inventory-table td:nth-child(3) a::before {content:'Open '}
+    }
+</style>
+{% if activity %}{{ watch() }}{% endif %}
+{% endblock %}
+{% block content %}
+{% set here = entry.uuid if entry else none %}
+{% set up = breadcrumbs[-2].uuid if breadcrumbs|length > 1 else none %}
+{% set explorer = url_for('.dataset', dataset_id=meta.id, submission=submission) %}
+{% set all_files = filters == {'kind': 'file'} %}
+{% set entry_icons = {'directory': 'folder', 'archive': 'file-archive', 'file': 'file-alt'} %}
+{% macro trail(parts, current=false) %}
+    {% for part in parts %}
+        {% if not loop.first %} / {% endif %}
+        {% if current and loop.last %}
+            <span aria-current="page">{{ part.name }}</span>
+        {% else %}
+            <a href="{{ url_for('.dataset', dataset_id=meta.id, parent=part.uuid, submission=part.get('submission')) }}">{{ part.name }}</a>
+        {% endif %}
+    {% endfor %}
+{% endmacro %}
+<header class="inventory-heading">
+    <div class="d-flex flex-wrap align-items-center">
+        <h1>{{ meta.name }}</h1>
+        {{ badge(meta.id, activity.get(meta.id)) }}
+        {% if activity %}<a id="refresh-dataset" href="" class="ml-2" hidden>Refresh dataset</a>{% endif %}
+    </div>
+    <div class="inventory-actions forum-page">
+        {% if can_edit %}
+            <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('.edit_dataset', dataset_id=meta.id) }}">
+                <i class="fas fa-pencil-alt mr-1" aria-hidden="true"></i>Edit dataset
+            </a>
+        {% endif %}
+        {{ forum_investigations_menu(meta.investigations, can_edit) }}
+        <a href="{{ url_for('.dataset', dataset_id=meta.id, view='submissions') }}">Submission history</a>
+        {% if can_add and (not entry or entry.get_meta().name) %}
+            <a class="btn btn-primary" href="{{ url_for('submit.index', dataset=meta.id, parent=here) }}">
+                <i class="fas fa-plus mr-1" aria-hidden="true"></i>{{ 'Add files here' if entry else 'Add files' }}
+            </a>
+        {% endif %}
+    </div>
+</header>
+<div class="d-flex flex-wrap align-items-center mt-2" style="gap:.5rem" role="group" aria-label="Dataset information and actions">
+    <small class="d-flex flex-column flex-sm-row text-muted">
+        <span class="text-nowrap mr-2">Created <time>{{ meta.created|submission_time }}</time></span>
+        <span class="text-nowrap">Updated <time>{{ meta.updated|submission_time }}</time></span>
+    </small>
+    {% if can_edit %}
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-toggle="modal" data-target="#add_tags_modal">
+            <i class="fas fa-tags mr-1" aria-hidden="true"></i>Add tags
+        </button>
+    {% endif %}
+</div>
+{% with obj_type='dataset', obj_id=meta.id, obj_subtype='' %}
+    {% if meta.tags %}
+        <div class="mt-2" role="group" aria-label="Dataset tags">
+            {% if can_edit %}
+                {% call(tag) tag_collection(meta.tags) %}
+                    {{ edit_tag_badge(tag, obj_type, obj_subtype, obj_id) }}
+                {% endcall %}
+            {% else %}
+                {{ tag_collection(meta.tags) }}
+            {% endif %}
+        </div>
+    {% endif %}
+    {% if can_edit %}
+        {% include 'modals/add_tags.html' %}
+        {% include 'modals/edit_tag.html' %}
+        <div class="forum-page">
+            {% with show_object_investigations=false %}
+                {% include 'modals/investigations_register_obj.html' %}
+            {% endwith %}
+        </div>
+        <script>
+            $('#investigations_register_obj_modal').on('hidden.bs.modal', function () {
+                document.getElementById('thread-investigations-toggle').focus();
+            });
+        </script>
+    {% endif %}
+{% endwith %}
+{% if not entry and not submission and not filters %}
+    {% if meta.description %}<p class="inventory-description mt-2 text-break">{{ meta.description }}</p>{% endif %}
+    <div class="inventory-summary">
+        <div class="inventory-counts" aria-label="Dataset totals">
+            {% for field, label in [('files', 'Files'), ('archives', 'Archives'), ('directories', 'Directories'), ('objects', 'AIL objects'), ('duplicates', 'Extra copies'), ('submissions', 'Submissions')] %}
+            <div>
+                <strong>{{ meta.stats[field] }}</strong>
+                {% if field == 'duplicates' and meta.stats.duplicates %}
+                    <a href="{{ url_for('.dataset', dataset_id=meta.id, duplicates=1) }}" title="Show all files with duplicate content">{{ label }}</a>
+                {% else %}{{ label }}{% endif %}
+            </div>
+            {% endfor %}
+        </div>
+        <div class="inventory-breakdown">
+            <p class="text-muted mb-0">{{ meta.stats['type:item'] }} text files · {{ meta.stats['type:image'] }} images · {{ meta.stats['type:pdf'] }} PDFs · {{ meta.stats.unlinked }} unlinked</p>
+            {% if meta.stats.objects %}
+            <div class="inventory-findings" aria-live="polite">
+                <strong>Distinct findings</strong>
+                <span id="finding-status" class="text-muted">Counting…</span>
+                {% for kind, label in [('mail', 'Emails'), ('domain', 'Domains'), ('ip', 'IPs'), ('cve', 'CVEs'), ('cryptocurrency', 'Cryptocurrencies'), ('username', 'Usernames'), ('pgp', 'PGP')] %}
+                    <span data-finding="{{ kind }}" hidden>{{ label }} <strong></strong></span>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+    </div>
+    {% if meta.stats.objects %}
+    <script type="module">
+        import {refreshWhileVisible} from {{ url_for('static', filename='js/submit-refresh.js')|tojson }};
+
+        const countsURL = {{ url_for('.dataset_finding_counts', dataset_id=meta.id)|tojson }};
+        refreshWhileVisible(countsURL, 0, counts => {
+            const status = document.getElementById('finding-status');
+            if (!counts) {
+                status.textContent = 'Counts unavailable';
+                return;
+            }
+            status.textContent = 'None yet';
+            for (const field of document.querySelectorAll('[data-finding]')) {
+                const count = counts[field.dataset.finding];
+                if (count) {
+                    field.querySelector('strong').textContent = count.toLocaleString();
+                    field.hidden = false;
+                    status.hidden = true;
+                }
+            }
+        });
+    </script>
+    {% endif %}
+{% endif %}
+<section class="submit-panel mt-3">
+    <div class="inventory-toolbar">
+        <nav class="inventory-views" aria-label="Inventory view">
+            <a href="{{ explorer }}"{% if not filters %} aria-current="page"{% endif %}><i class="fas fa-folder-open mr-1" aria-hidden="true"></i>Explorer</a>
+            <a href="{{ url_for('.dataset', dataset_id=meta.id, submission=submission, kind='file') }}"{% if all_files %} aria-current="page"{% endif %}><i class="fas fa-list mr-1" aria-hidden="true"></i>All files</a>
+        </nav>
+        {% set search_open = filters and not all_files %}
+        <button class="btn btn-outline-secondary d-lg-none" type="button" data-toggle="collapse" data-target="#inventory-search"
+                aria-controls="inventory-search" aria-expanded="{{ 'true' if search_open else 'false' }}"><i class="fas fa-search mr-1" aria-hidden="true"></i>Filters</button>
+        <form id="inventory-search" class="inventory-search collapse d-lg-flex{% if search_open %} show{% endif %}" role="search" method="get" action="{{ url_for('.dataset', dataset_id=meta.id) }}">
+            {% if submission %}<input type="hidden" name="submission" value="{{ submission }}">{% endif %}
+            <div class="search-name">
+                <label for="inventory-q">{{ 'Search this submission' if submission else 'Search entire dataset' }}</label>
+                <input id="inventory-q" name="q" class="form-control" type="search" placeholder="Filename or full SHA-256" value="{{ filters.get('q', '') }}">
+            </div>
+            <div class="search-type">
+                <label for="inventory-type">Object type</label>
+                <select id="inventory-type" name="kind" class="custom-select">
+                    <option value="">All types</option>
+                    {% for value, label in types.items() %}
+                        <option value="{{ value }}"{% if filters.kind == value %} selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="search-options">
+                <label><input type="checkbox" class="mr-1" name="duplicates" value="1"{% if filters.duplicates %} checked{% endif %}>Duplicates only</label>
+                <button type="submit" class="btn btn-primary"><i class="fas fa-search mr-1" aria-hidden="true"></i>Search</button>
+                {% if filters and not all_files %}<a href="{{ explorer }}">Clear</a>{% endif %}
+            </div>
+        </form>
+    </div>
+    <div class="inventory-location">
+        {% if entry %}
+        <a class="up" href="{{ url_for('.dataset', dataset_id=meta.id, parent=up, submission=submission) }}" aria-label="Up one level" title="Up one level"><i class="fas fa-arrow-up" aria-hidden="true"></i></a>
+        {% endif %}
+        <nav aria-label="Dataset location">
+            <a href="{{ url_for('.datasets') }}">Datasets</a> /
+            {% if entry or submission or filters %}
+                <a href="{{ url_for('.dataset', dataset_id=meta.id) }}">{{ meta.name }}</a> /
+                {% if submission %}
+                    {% if entry or filters %}<a href="{{ explorer }}">Submission contents</a> /
+                    {% else %}<span aria-current="page">Submission contents</span>{% endif %}
+                {% endif %}
+                {% if entry %}{{ trail(breadcrumbs, true) }}
+                {% elif filters %}<span aria-current="page">{{ 'All files' if all_files else 'Search results' }}</span>{% endif %}
+            {% else %}<span aria-current="page">{{ meta.name }}</span>{% endif %}
+        </nav>
+        {% if total is not none %}<span class="entry-total">{{ total }} {{ 'entry' if total == 1 else 'entries' }}</span>{% endif %}
+    </div>
+    {% if filters.duplicates %}
+        <p class="small text-muted">Results include every matching copy. <strong>Extra copies</strong> counts repeats after the first file with each SHA-256.</p>
+    {% endif %}
+    {% if rows %}
+    <div class="table-responsive">
+        <table class="table table-hover mb-0 inventory-table responsive-list">
+            <thead><tr><th>Name</th><th>Type</th><th>AIL object</th>{% if can_add or can_remove %}<th><span class="sr-only">Actions</span></th>{% endif %}</tr></thead>
+            <tbody>
+            {% for row in rows %}
+                <tr>
+                    <td class="entry-name">
+                        {% set icon = row.icon or {'fa': 'fas', 'icon': entry_icons[row.type]} %}
+                        {% set name %}<i class="{{ icon.fa }} fa-{{ icon.icon }} entry-icon" aria-hidden="true"></i>{{ row.name or '[Removed]' }}{% endset %}
+                        {% if row.type != 'file' or row.children %}
+                            <a class="entry-container" href="{{ url_for('.dataset', dataset_id=meta.id, parent=row.uuid, submission=submission) }}">
+                                {{ name }}<i class="fas fa-chevron-right" aria-hidden="true"></i>
+                            </a>
+                        {% elif row.link %}
+                            <a href="{{ row.link }}">{{ name }}</a>
+                        {% else %}
+                            {{ name }}
+                        {% endif %}
+                        {% if row.breadcrumbs %}<div class="entry-path"><span class="sr-only">In </span>{{ trail(row.breadcrumbs) }}</div>{% endif %}
+                        {% if row.sha256 %}<details><summary>SHA-256</summary><code>{{ row.sha256 }}</code></details>{% endif %}
+                    </td>
+                    <td class="entry-kind">{{ row.type|capitalize }}{% if row.children %} · {{ row.children }} inside{% endif %}
+                        {% if row.copies|default(0) > 1 %}
+                            <div><a class="entry-copies" href="{{ url_for('.dataset', dataset_id=meta.id, q=row.sha256, duplicates=1) }}">{{ row.copies }} copies in dataset</a></div>
+                        {% endif %}
+                    </td>
+                    <td>{% if row.link %}<a href="{{ row.link }}">{{ 'PDF' if row.kind == 'pdf' else row.kind|capitalize }}</a>
+                        {% elif row.type == 'file' %}<span class="text-muted">Unlinked</span>{% else %}—{% endif %}</td>
+                    {% if can_add or can_remove %}
+                    <td class="entry-action">
+                        {% if row.name and can_add %}
+                            <a href="{{ url_for('submit.index', dataset=meta.id, parent=row.uuid) }}" aria-label="Add files under {{ row.name }}">Add files</a>
+                        {% endif %}
+                        {% if row.name and can_remove %}
+                            <a class="text-danger ml-3" href="{{ url_for('.remove_dataset_entry', dataset_id=meta.id, entry_id=row.uuid, submission=submission, **position) }}" aria-label="Remove {{ row.name }}">Remove</a>
+                        {% endif %}
+                    </td>
+                    {% endif %}
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% elif filters %}
+        <p class="text-muted mb-0">No entries match these filters. <a href="{{ explorer }}">Clear filters</a></p>
+    {% elif entry %}
+        <p class="text-muted mb-0">This entry has no children.</p>
+    {% else %}
+        <p class="text-muted mb-0">No entries on this page.</p>
+    {% endif %}
+    {% if previous_url or next_url %}
+    <nav class="d-flex justify-content-between mt-3" aria-label="Inventory pages">
+        {% if previous_url %}<a href="{{ previous_url }}">Previous</a>{% endif %}
+        {% if next_url %}<a class="ml-auto" href="{{ next_url }}">Next</a>{% endif %}
+    </nav>
+    {% endif %}
+</section>
+{% endblock %}

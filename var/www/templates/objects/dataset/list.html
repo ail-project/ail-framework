@@ -1,0 +1,63 @@
+{% extends 'submit/submission_layout.html' %}
+{% from 'objects/dataset/activity.html' import badge, watch %}
+{% from 'tags/chip.html' import tag_collection %}
+{% block title %}Datasets{% endblock %}
+{% block head %}
+<style>
+    .submit header {gap:.6rem}
+    .dataset-list .dataset-name {color:#126077; font-weight:600}
+    .dataset-list .dataset-name i {margin-right:.5rem}
+    .dataset-list th:nth-last-child(-n+2) {width:1%; white-space:nowrap}
+    .dataset-list .ail-tag-collection-inline .ail-tag-chip {max-width:100%; flex-wrap:wrap; row-gap:0}
+    .dataset-list .ail-tag-path, .dataset-list .ail-tag-value {white-space:normal}
+    @media (max-width: 767.98px) {
+        .dataset-list tbody td .ail-tag-collection-inline {max-width:100%}
+    }
+</style>
+{% if activity %}{{ watch() }}{% endif %}
+{% endblock %}
+{% block content %}
+<header class="d-flex flex-wrap align-items-center justify-content-between mb-3">
+    <div class="d-flex flex-wrap align-items-center">
+        <h1 class="mb-0">Datasets</h1>
+        {{ badge('new', activity.get('new')) }}
+    </div>
+    {% if current_user.is_in_role('user_no_api') %}<a class="btn btn-primary" href="{{ url_for('submit.index', new=1) }}">New dataset</a>{% endif %}
+</header>
+<section class="submit-panel">
+    {% if rows %}
+    <table class="table table-hover mb-0 dataset-list responsive-list">
+        <thead><tr><th>Name</th><th>Description</th><th>Created</th><th><span class="sr-only">Open dataset</span></th></tr></thead>
+        <tbody>
+        {% for row in rows if row.created %}
+            {% set dataset_url = url_for('.dataset', dataset_id=row.id) %}
+            <tr>
+                <td>
+                    <a class="dataset-name" href="{{ dataset_url }}"><i class="{{ icon.fa }} fa-{{ icon.icon }}" aria-hidden="true"></i>{{ row.name }}</a>
+                    {{ badge(row.id, activity.get(row.id)) }}
+                    {% if row.tags %}
+                    <div class="mt-1" role="group" aria-label="Dataset tags">{{ tag_collection(row.tags|sort, inline=true) }}</div>
+                    {% endif %}
+                </td>
+                <td>{{ row.description }}</td>
+                <td><time>{{ row.created|submission_time }}</time></td>
+                <td class="row-state">
+                    <a class="btn btn-sm btn-outline-primary text-nowrap" href="{{ dataset_url }}" aria-label="Open dataset {{ row.name }}">
+                        Open <i class="fas fa-chevron-right ml-1" aria-hidden="true"></i>
+                    </a>
+                </td>
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% if page > 1 or more %}
+    <nav class="d-flex justify-content-between mt-3" aria-label="Dataset pages">
+        {% if page > 1 %}<a href="{{ url_for('.datasets', page=page-1) }}">Newer datasets</a>{% endif %}
+        {% if more %}<a class="ml-auto" href="{{ url_for('.datasets', page=page+1) }}">Older datasets</a>{% endif %}
+    </nav>
+    {% endif %}
+    {% else %}
+    <p class="mb-0">No datasets on this page.</p>
+    {% endif %}
+</section>
+{% endblock %}

@@ -79,7 +79,7 @@ def get_correlation_filter_objects(obj_types=None):
     }
     return [
         {'type': obj_type, 'label': labels.get(obj_type, obj_type.replace('-', ' ').title()), 'icon': ail_objects.get_object_type_svg(obj_type)}
-        for obj_type in sorted(obj_types)
+        for obj_type in sorted(obj_types) if obj_type != 'dataset'
     ]
 
 def get_relationship_filter_options(counts=None):
@@ -212,6 +212,8 @@ def show_correlation():
         # check if obj_id exist
         if not ail_objects.exists_obj(obj_type, subtype, obj_id):
             return abort(404)
+        elif obj_type == 'dataset':
+            return redirect(ail_objects.get_object_link(obj_type, subtype, obj_id, flask_context=True))
         # object exist
         else: # TODO remove old dict key
             dict_object = {"type": obj_type,
@@ -494,6 +496,8 @@ def show_relationship():
         # check if obj_id exist
         if not ail_objects.exists_obj(obj_type, subtype, obj_id):
             return abort(404)
+        elif obj_type == 'dataset':
+            return redirect(ail_objects.get_object_link(obj_type, subtype, obj_id, flask_context=True))
         # object exist
         else: # TODO remove old dict key
             dict_object = {"type": obj_type,

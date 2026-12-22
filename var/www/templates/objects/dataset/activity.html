@@ -1,0 +1,48 @@
+{% macro badge(id, activity) %}
+    {% if activity %}
+    {% set url = url_for('submit.status', submission=activity.submission) if id == 'new' else url_for('submit.status', dataset=id) %}
+    <span class="submit-state dataset-activity {{ activity.status }} ml-2 align-middle" role="status" data-activity="{{ id }}" data-status-url="{{ url }}">
+        <i class="fas fa-circle-notch fa-spin mr-1" aria-hidden="true"></i>
+        {% if id == 'new' %}New dataset · {% endif %}<span>{{ activity.status }}</span>
+    </span>
+    {% endif %}
+{% endmacro %}
+
+{% macro watch() %}
+<style>
+    @media (prefers-reduced-motion: reduce) {
+        .dataset-activity .fa-spin {animation:none}
+    }
+</style>
+<script type="module">
+    import {pollStatus} from {{ url_for('static', filename='js/submit-refresh.js')|tojson }};
+
+    function refreshDatasetActivity(badge, data) {
+        const state = data?.status || 'Status unavailable';
+        if (badge.dataset.activity === 'new' && (data?.dataset_id || state === 'Ready' || state === 'Failed')) {
+            window.location.reload();
+            return false;
+        }
+        if (state === 'Idle') {
+            badge.remove();
+            const refresh = document.getElementById('refresh-dataset');
+            if (refresh) {
+                refresh.hidden = false;
+            }
+            return false;
+        }
+        const label = badge.querySelector('span');
+        if (label.textContent !== state) {
+            badge.classList.toggle('Analyzing', state === 'Analyzing');
+            badge.classList.toggle('Queued', state === 'Queued');
+            badge.querySelector('i').hidden = !data;
+            label.textContent = state;
+        }
+        return true;
+    }
+
+    for (const badge of document.querySelectorAll('[data-activity]')) {
+        pollStatus(badge.dataset.statusUrl, data => refreshDatasetActivity(badge, data));
+    }
+</script>
+{% endmacro %}

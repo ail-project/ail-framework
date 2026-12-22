@@ -418,17 +418,19 @@ def get_orgs_investigations_meta(r_str=False):
     return investigations_meta
 
 
-def get_investigations_selector(org_uuid):
-    l_investigations = []
-    for investigation_uuid in get_global_investigations():
+def get_investigations_selector(user_org, user_id, user_role):
+    """Offer only investigations the current user can add objects to."""
+    investigations = []
+    global_ids = get_global_investigations()
+    org_ids = get_org_investigations(user_org) if user_org else set()
+    for investigation_uuid in global_ids | org_ids:
         investigation = Investigation(investigation_uuid)
-        name = investigation.get_name()
-        l_investigations.append({"id": investigation_uuid, "name": name})
-    for investigation_uuid in get_org_investigations(org_uuid):
-        investigation = Investigation(investigation_uuid)
-        name = investigation.get_name()
-        l_investigations.append({"id": investigation_uuid, "name": name})
-    return l_investigations
+        if not investigation.exists():
+            continue
+        if investigation_uuid in global_ids and not ail_orgs.check_obj_access_acl(investigation, user_org, user_id, user_role, 'edit'):
+            continue
+        investigations.append({"id": investigation_uuid, "name": investigation.get_name()})
+    return investigations
 
 ####  ACL  ####
 

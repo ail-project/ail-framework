@@ -282,9 +282,9 @@ def unregister_investigation():
 
 @investigations_b.route("/investigation/all/selector_json")
 @login_required
-@login_read_only
+@login_user_no_api
 def get_investigations_selector_json():
-    return jsonify(Investigations.get_investigations_selector(current_user.get_org()))
+    return jsonify(Investigations.get_investigations_selector(current_user.get_org(), current_user.get_user_id(), current_user.get_role()))
 
 @investigations_b.route("/object/gid")
 @login_required

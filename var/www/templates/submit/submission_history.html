@@ -1,7 +1,7 @@
 {% extends 'submission_layout.html' %}
 {% block title %}{{ 'All submissions' if all_users else 'My submissions' }}{% endblock %}
 {% block content %}
-<header class="d-flex align-items-center justify-content-between mb-3">
+<header class="d-flex flex-wrap align-items-center justify-content-between mb-3">
     <h1 class="mb-0">{{ self.title() }}</h1>
     {% if current_user.is_admin() %}
         <a href="{{ url_for('.my_submissions' if all_users else '.all_submissions') }}">
@@ -12,15 +12,15 @@
 <section class="submit-panel">
     {% if rows %}
     <div class="table-responsive">
-        <table class="table table-hover mb-0">
+        <table class="table table-hover mb-0 responsive-list">
             <thead><tr><th>Input</th><th>Type</th>{% if all_users %}<th>Submitted by</th>{% endif %}<th>Submitted</th><th>Status</th></tr></thead>
             <tbody>{% for row in rows %}
                 <tr>
                     <td><a href="{{ url_for('.result', job_id=row.uuid) }}">{{ row.name }}</a></td>
                     <td>{{ 'PDF' if row.kind == 'pdf' else row.kind|capitalize }}</td>
-                    {% if all_users %}<td>{{ row.owner }}</td>{% endif %}
+                    {% if all_users %}<td data-label="Submitted by">{{ row.owner }}</td>{% endif %}
                     <td><time>{{ row.created|submission_time }}</time></td>
-                    <td><span class="submit-state {{ row.status }}">{{ row.status }}</span></td>
+                    <td class="row-state"><span class="submit-state {{ row.status }}">{{ row.status }}</span></td>
                 </tr>
             {% endfor %}</tbody>
         </table>

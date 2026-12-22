@@ -1,0 +1,31 @@
+{% extends 'submit/submission_layout.html' %}
+{% block title %}Edit dataset · {{ meta.name }}{% endblock %}
+{% block content %}
+{% set overview = url_for('.dataset', dataset_id=meta.id) %}
+<nav aria-label="Dataset location" class="mb-3 text-break">
+    <a href="{{ url_for('.datasets') }}">Datasets</a> / <a href="{{ overview }}">{{ meta.name }}</a> / Edit
+</nav>
+<h1 class="mb-3">Edit dataset</h1>
+<form class="submit-panel" method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf }}">
+    {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+    <div class="form-group">
+        <label for="name">Name</label>
+        <input id="name" class="form-control" name="name" value="{{ request.form.get('name', meta.name) }}" maxlength="200" required>
+    </div>
+    <div class="form-group">
+        <label for="description">Description <span class="text-muted">(optional)</span></label>
+        <textarea id="description" class="form-control" name="description" rows="4">{{ request.form.get('description', meta.description) }}</textarea>
+        <small class="form-text text-muted">Everyone who can browse datasets can see these changes.</small>
+    </div>
+    <button class="btn btn-primary" type="submit">Save changes</button>
+    <a class="btn btn-link" href="{{ overview }}">Cancel</a>
+</form>
+{% if can_delete %}
+<section class="submit-panel">
+    <h2>Delete dataset</h2>
+    <p>Deleting this dataset permanently removes its inventory. The linked AIL objects remain available.</p>
+    <a class="btn btn-outline-danger" href="{{ url_for('.delete_dataset', dataset_id=meta.id) }}">Delete dataset</a>
+</section>
+{% endif %}
+{% endblock %}

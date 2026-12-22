@@ -12,21 +12,38 @@
     <script src="{{ url_for('static', filename='js/bootstrap4.min.js') }}"></script>
     <style>
         body {background: #f5f7f9; color: #233344}
-        main.submit {max-width: 1080px; margin: 2rem auto; padding: 0 1.25rem}
+        main.submit {margin: clamp(1rem, 1.7vw, 2rem) 0; padding: 0 clamp(1rem, 2vw, 2.5rem)}
         .submit h1 {font-size: 1.85rem; overflow-wrap: anywhere}
         .submit h2 {font-size: 1.22rem}
-        .submit-panel {background: white; border: 1px solid #d6dfe7; border-radius: .55rem; padding: 1.4rem; margin-bottom: 1.25rem}
-        .submit-state {display: inline-block; font-size: .84rem; font-weight: 600; padding: .2rem .65rem; border-radius: 1rem; background: #e8edf2; color: #35485b}
+        .submit-panel {background: white; border: 1px solid #d6dfe7; border-radius: .55rem; padding: clamp(1rem, 1.5vw, 1.4rem); margin-bottom: 1.25rem}
+        .submit-panel p {overflow-wrap: anywhere}
+        .submit-state {display: inline-block; white-space: nowrap; font-size: .84rem; font-weight: 600; padding: .2rem .65rem; border-radius: 1rem; background: #e8edf2; color: #35485b}
         .submit-state.Ready {background: #d9f3e5; color: #14583e}
         .submit-state.Analyzing {background: #e2effd; color: #174e82}
         .submit-state.Failed {background: #fbe6e6; color: #862b32}
         .submit td {vertical-align: middle; overflow-wrap: anywhere}
         .submit time {white-space: nowrap}
+        @media (max-width: 767.98px) {
+            .submit .responsive-list, .submit .responsive-list tbody {display:block}
+            .submit .responsive-list thead {position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%)}
+            .submit .responsive-list tr {display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:.3rem .6rem; padding:.75rem 0}
+            .submit .responsive-list tr + tr {border-top:1px solid #dee2e6}
+            .submit .responsive-list td {grid-column:1 / -1; border:0; padding:0; font-size:.875rem; color:#516772}
+            .submit .responsive-list td:first-child {grid-column:1; font-size:1rem; font-weight:600}
+            .submit .responsive-list td.row-state {grid-column:2; grid-row:1; text-align:right}
+            .submit .responsive-list td:empty {display:none}
+            .submit .responsive-list td[data-label]::before {content:attr(data-label) ' '; font-weight:600}
+        }
     </style>
     {% block head %}{% endblock %}
 </head>
 <body>
     {% include 'nav_bar.html' %}
-    <main class="submit">{% block content %}{% endblock %}</main>
+    <main class="submit">
+        {% for message in get_flashed_messages(category_filter=['dataset-success']) %}
+            <div class="alert alert-success" role="status">{{ message }}</div>
+        {% endfor %}
+        {% block content %}{% endblock %}
+    </main>
 </body>
 </html>

@@ -17,7 +17,7 @@ r_object = config_loader.get_db_conn("Kvrocks_Objects")
 config_loader = None
 
 AIL_OBJECTS = {'author', 'barcode', 'chat', 'chat-subchannel', 'chat-thread', 'cookie-name', 'cve', 'cryptocurrency',
-               'decoded', 'domain', 'dom-hash', 'etag', 'favicon', 'file-name', 'forum', 'forum-thread', 'gtracker', 'hhhash', 'ip',
+               'dataset', 'decoded', 'domain', 'dom-hash', 'etag', 'favicon', 'file-name', 'forum', 'forum-thread', 'gtracker', 'hhhash', 'ip',
                'item', 'image', 'mail', 'message', 'ocr', 'pdf', 'pgp', 'post', 'qrcode', 'screenshot', 'ssh-key', 'subforum', 'title',
                'user-account', 'username'}
 
@@ -51,13 +51,19 @@ def get_ail_uuid_int():
     header_uuid = ail_uuid.replace('-', '')
     return uuid.UUID(hex=header_uuid, version=4).int
 
-def is_valid_uuid_v4(header_uuid):
-    try:
-        header_uuid = header_uuid.replace('-', '')
-        uuid_test = uuid.UUID(hex=header_uuid, version=4)
-        return uuid_test.hex == header_uuid
-    except:
+def is_valid_uuid_v4(header_uuid, canonical=False):
+    """Validate a UUIDv4, optionally requiring lowercase hex and standard hyphens."""
+    if not isinstance(header_uuid, str):
         return False
+    try:
+        parsed = uuid.UUID(header_uuid)
+    except ValueError:
+        return False
+    if parsed.version != 4:
+        return False
+    if canonical:
+        return header_uuid == str(parsed)
+    return header_uuid.replace('-', '') == parsed.hex
 
 def generate_uuid():
     return str(uuid.uuid4())
@@ -253,6 +259,13 @@ def validate_pagination(page=None, nb=None, default_nb=50, max_nb=None):
     if max_nb is not None and nb > max_nb:
         nb = max_nb
     return page, nb
+
+
+def get_pagination_range(page=1, nb=50, max_nb=None):
+    """Return zero-based, inclusive start and end indexes for a one-based page."""
+    page, nb = validate_pagination(page, nb, max_nb=max_nb)
+    start = (page - 1) * nb
+    return start, start + nb - 1
 
 
 def get_template_pagination(elems, total, page=1, nb=50):

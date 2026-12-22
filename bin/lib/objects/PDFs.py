@@ -65,8 +65,8 @@ class PDF(AbstractDaterangeObject):
 
     # # WARNING: UNCLEAN DELETE /!\ TEST ONLY /!\
     def delete(self):
-        # # TODO:
-        pass
+        self.delete_from_datasets()
+        # TODO: delete the PDF and its remaining metadata and correlations.
 
     def exists(self):
         return os.path.isfile(self.get_filepath())

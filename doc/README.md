@@ -2,6 +2,7 @@
 <img src="https://raw.githubusercontent.com/ail-project/ail-framework/master/var/www/static/image/ail-icon.png" height="150" />
 
 - [AIL Objects](#ail_objects)
+- [Image OCR](#image-ocr)
 - [Feeding AIL](#feeding_ail)
   - [AIL Feeders](#ail_feeders)
   - [pystemon](#pystemon)
@@ -22,6 +23,7 @@ AIL is using different types of objects to classify, correlate and describe extr
     - monero
     - zcash
 - **Cve**: Represents extracted CVE (Common Vulnerabilities and Exposures) IDs.
+- A **[Dataset](datasets.md)** records the hierarchy and AIL objects from one or more submissions.
 - **Decoded**: Represents information that has been decoded from an encoded format, such as base64.
 - **Domain**: Represents crawled domains and includes metadata related to them.
 - **Item**: Represents a piece of text that has been processed by AIL. It can include various types of extracted information.
@@ -36,6 +38,20 @@ AIL is using different types of objects to classify, correlate and describe extr
     - twitter: twitter username handles
     - jabber: Jabber (XMPP) username handles
 
+
+# Image OCR
+
+`OcrExtractor` uses [Indra OCR](https://github.com/datalab-to/indra) on the CPU. It detects scripts automatically and stores each text line with its coordinates on the original image. Existing OCR objects remain available.
+
+Install the project's requirements with Python 3.10 or later. Each worker loads the multilingual reader once, when it first needs OCR. Indra downloads the models from [Hugging Face](https://huggingface.co/datalab-to/indra-ocr) and caches them for the worker account. Image processing stays local. AIL disables math recognition for plain text extraction.
+
+To download and check the models before starting the worker, run this command as the worker account in the activated AIL environment.
+
+```sh
+python -c 'import indra_ocr; indra_ocr.load(math=False)'
+```
+
+For offline workers, set `INDRA_OCR_MODEL_DIR` to a local copy of the multilingual model directory before starting AIL.
 
 # <a name="feeding_ail"></a>Feeding AIL - _(AIL Importers)_
 

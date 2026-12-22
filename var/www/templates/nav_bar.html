@@ -477,6 +477,7 @@
         </div>
         <ul class="crawler-nav-panel crawler-nav-root" id="submit-nav-menu" aria-label="Submission navigation" hidden>
           <li><a href="{{ url_for('submit.index') }}"{% if endpoint in ['submit.index', 'submit.create'] %} class="active" aria-current="page"{% endif %}><i class="fas fa-file-upload" aria-hidden="true"></i>Submit for analysis</a></li>
+          <li><a href="{{ url_for('objects_browse.datasets') }}"{% if endpoint in ['objects_browse.datasets', 'objects_browse.dataset'] %} class="active" aria-current="page"{% endif %}><i class="fas fa-database" aria-hidden="true"></i>Datasets</a></li>
           <li class="crawler-nav-separator" role="separator"></li>
           <li><a href="{{ url_for('submit.my_submissions') }}"{% if endpoint == 'submit.my_submissions' %} class="active" aria-current="page"{% endif %}><i class="fas fa-history" aria-hidden="true"></i>My submissions</a></li>
         </ul>

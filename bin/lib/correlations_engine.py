@@ -101,7 +101,7 @@ def debug_correlation_asymmetries():
     return missing
 
 def get_obj_correl_types(obj_type):
-    return CORRELATION_TYPES_BY_OBJ.get(obj_type)
+    return CORRELATION_TYPES_BY_OBJ.get(obj_type, [])
 
 def sanityze_obj_correl_types(obj_type, correl_types, sanityze=True):
     if not sanityze:
@@ -146,6 +146,15 @@ def get_correlations(obj_type, subtype, obj_id, filter_types=[], unpack=False, s
         obj_correlations[correl_type] = get_correlation_by_correl_type(obj_type, subtype, obj_id, correl_type,
                                                                        unpack=unpack)
     return obj_correlations
+
+def get_correlations_union(global_ids, target_types):
+    """Combine the direct correlations of a page of objects, retaining subtype and ID."""
+    sources = [gid.split(':', 2) for gid in global_ids]
+    with r_metadata.pipeline(transaction=False) as pipe:
+        for target in target_types:
+            pipe.sunion([f'correlation:obj:{kind}:{subtype}:{target}:{obj_id}' for kind, subtype, obj_id in sources])
+        return dict(zip(target_types, pipe.execute()))
+
 
 def exists_obj_correlation(obj_type, subtype, obj_id, obj2_type):
     if subtype is None:

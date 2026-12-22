@@ -42,8 +42,8 @@ sudo apt-get install graphviz -qq
 sudo apt-get install libfuzzy-dev -qq
 sudo apt-get install build-essential libffi-dev autoconf -qq
 
-# sflock, gz requirement
-sudo apt-get install p7zip-full -qq # TODO REMOVE ME
+# Dataset submissions use 7-Zip for 7z archives and ZIPs that Python cannot extract.
+sudo apt-get install -y 7zip
 
 # SUBMODULES #
 git submodule update --init --recursive

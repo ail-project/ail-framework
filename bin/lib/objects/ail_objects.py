@@ -32,6 +32,7 @@ from lib.objects import ChatThreads
 from lib.objects import CryptoCurrencies
 from lib.objects import CookiesNames
 from lib.objects import Cves
+from lib.objects import Datasets
 from lib.objects import Decodeds
 from lib.objects import Domains
 from lib.objects import Etags
@@ -73,6 +74,7 @@ OBJECTS_CLASS = {
     'cookie-name': {'obj': CookiesNames.CookieName, 'objs': CookiesNames.CookiesNames},
     'cve': {'obj': Cves.Cve, 'objs': Cves.Cves},
     'cryptocurrency': {'obj': CryptoCurrencies.CryptoCurrency, 'objs': CryptoCurrencies.CryptoCurrencies},
+    'dataset': {'obj': Datasets.Dataset, 'objs': Datasets.Datasets},
     'decoded': {'obj': Decodeds.Decoded, 'objs': Decodeds.Decodeds},
     'domain': {'obj': Domains.Domain, 'objs': Domains.Domains},
     'dom-hash': {'obj': DomHashs.DomHash, 'objs': DomHashs.DomHashs},

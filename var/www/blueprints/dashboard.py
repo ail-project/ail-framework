@@ -36,6 +36,7 @@ OBJECT_DIRECTORY_GROUPS = (
         ('author', 'Authors', 'document author', 'Author names extracted from document metadata, such as a PDF’s Author field.'),
     )),
     ('files', 'Files', 'folder-open', 'File names, documents, and decoded files', (
+        ('dataset', 'Datasets', 'archive collection submission', 'Collections of files imported together or over several submissions.'),
         ('file-name', 'File names', 'filename filenames', 'Names of files and attachments found in collected content.'),
         ('pdf', 'PDFs', 'documents', 'PDF documents collected by AIL, including attachments.'),
         ('decoded', 'Decoded files', 'decodeds encoded payload base64 hash', 'Files recovered from encoded data, such as Base64 or hexadecimal text.'),
@@ -66,6 +67,9 @@ OBJECT_DIRECTORY_GROUPS = (
     )),
 )
 
+# Items have no collection class to provide get_icon().
+ITEM_ICON = {'fa': 'far', 'icon': 'file'}
+
 # The first entry for each destination is visible before a search.
 OBJECT_DIRECTORY_SOURCES = (
     ('network', 'Web & network', 'Crawler dashboard', 'crawler_splash.crawlers_dashboard', (
@@ -84,7 +88,7 @@ OBJECT_DIRECTORY_SOURCES = (
         ('post', 'Forum posts', '', 'Individual posts and replies within forum discussions.', ail_objects.get_object_type_svg('post')),
     )),
     ('files', 'Files', 'Tags', 'tags_ui.tags_search_items', (
-        ('item', 'Items', 'collected items tagged', 'Content indexed by AIL, such as crawled pages or text extracted from documents.', {'fa': 'far', 'icon': 'file'}),
+        ('item', 'Items', 'collected items tagged', 'Content indexed by AIL, such as crawled pages or text extracted from documents.', ITEM_ICON),
     )),
 )
 

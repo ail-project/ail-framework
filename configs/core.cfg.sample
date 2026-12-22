@@ -333,10 +333,20 @@ networks =
 [SubmissionWorker]
 # Maximum UTF-8 bytes for pasted text and text file uploads (5 MB).
 TEXT_MAX_SIZE = 5000000
-# 1 Gb Max file size for file submission
+# Maximum aggregate upload bytes per submission.
 FILE_MAX_SIZE = 1000000000
+# Aggregate expanded member bytes across all archives and levels. 0 uses FILE_MAX_SIZE.
+ARCHIVE_MAX_SIZE = 0
+# Maximum inventory entries per import, including archives and directories.
+ARCHIVE_MAX_ENTRIES = 10000
+# Maximum archive nesting. A compressed TAR counts as one level.
+ARCHIVE_MAX_DEPTH = 3
+# Total preparation time (seconds) and address space per parser or 7-Zip process (bytes).
+ARCHIVE_TIMEOUT = 300
+ARCHIVE_MAX_MEMORY = 2147483648
 # UTF-8 text file extensions accepted by Submit, comma separated.
 # Submit also accepts PDF, JPEG, PNG and WebP with their respective type and size checks.
+# Dataset imports expand ZIP, TAR, GZIP and 7z archives.
 FILE_ALLOWED_EXTENSIONS = txt,sh,pdf,html,json
 
 [EXECUTABLES]

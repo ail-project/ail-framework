@@ -310,7 +310,35 @@ class AbstractObject(ABC):
 
     ## -Trackers- ##
 
+    def get_datasets(self, after=None, nb=50):
+        """Page distinct dataset UUIDs, skipping all duplicate occurrences of each object."""
+        key = f'dataset:refs:{self.get_global_id()}'
+        start = f'({after}:~' if after else '-'
+        datasets = []
+        for _ in range(min(nb, 500)):
+            refs = r_object.zrangebylex(key, start, '+', 0, 1)
+            if not refs:
+                break
+            dataset_id = refs[0].split(':', 1)[0]
+            datasets.append(dataset_id)
+            start = f'({dataset_id}:~'
+        return datasets
+
+    def delete_from_datasets(self):
+        from lib.objects.Datasets import Dataset
+
+        gid = self.get_global_id()
+        key = f'dataset:refs:{gid}'
+        while refs := r_object.zrange(key, 0, 99):
+            for ref in refs:
+                dataset_id, entry_id = ref.split(':', 1)
+                dataset = Dataset(dataset_id)
+                if not dataset.remove_entry(entry_id, expected_object=gid):
+                    r_object.zrem(key, ref)
+
     def _delete_object(self, meta=True):
+        if self.type in {'item', 'image', 'pdf'}:
+            self.delete_from_datasets()
         # DELETE TAGS
         Tag.delete_object_tags(self.type, self.get_subtype(r_str=True), self.id)
         # remove from tracker

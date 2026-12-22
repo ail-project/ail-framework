@@ -9,6 +9,14 @@
     }
     .submission-form { border: 1px solid #d2dfe5; border-radius: .8rem; background: #fff; box-shadow: 0 3px 14px rgb(22 53 69 / 6%); }
     .submission-inputs { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 1.35rem; padding: 1.65rem; }
+    .submission-inputs.files-only {grid-template-columns: minmax(0, 1fr);}
+    .submission-dataset {border-top: 1px solid #dce5e9; padding: 1.25rem 1.65rem;}
+    @media (min-width: 992px) {
+        .submission-dataset {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 4rem;}
+        .submission-dataset #dataset-visibility {grid-column: 2; grid-row: 1 / span 3; align-self: center; margin: 0;}
+    }
+    .submission-dataset .submission-label {font-size: .96rem;}
+    .submission-target {overflow-wrap: anywhere; color: #155e75;}
     .submission-label { display: block; margin: 0 0 .65rem; color: #203b4a; font-size: 1.05rem; font-weight: 650; }
     .submission-or { display: flex; flex-direction: column; align-items: center; gap: .6rem; color: #667886; font-size: .85rem; }
     .submission-or::before, .submission-or::after { content: ''; flex: 1; width: 1px; background: #dce5e9; }
@@ -41,6 +49,7 @@
     .submission-form :focus-visible { outline: 3px solid #4998b0; outline-offset: 3px; }
     @media (max-width: 767.98px) {
         .submission-inputs { grid-template-columns: minmax(0, 1fr); gap: 1rem; padding: 1.15rem; }
+        .submission-dataset { padding: 1.15rem; }
         .submission-or { flex-direction: row; }
         .submission-or::before, .submission-or::after { height: 1px; }
         .submission-inputs textarea, .submission-drop { min-height: 9rem; }
@@ -51,31 +60,43 @@
 {% block content %}
 <header class="submit-heading">
     <i class="fas fa-file-upload" aria-hidden="true"></i>
-    <h1>Submit for analysis</h1>
+    <h1>{{ 'Add files to a dataset' if target else 'New dataset' if request.args.get('new') else 'Submit for analysis' }}</h1>
 </header>
 <form class="submission-form" method="post" action="{{ url_for('.create') }}" enctype="multipart/form-data">
     <input type="hidden" name="csrf_token" value="{{ csrf }}">
-    <div class="submission-inputs">
+    {% set files_only = target or request.args.get('new') %}
+    <div class="submission-inputs{% if files_only %} files-only{% endif %}">
+        {% if not files_only %}
         <div>
             <label class="submission-label" for="paste-content">Paste text</label>
             <textarea id="paste-content" name="paste_content" class="form-control" rows="4" aria-describedby="text-limit"></textarea>
             <p class="submission-hint" id="text-limit">UTF-8 text up to {{ text_limit|filesizeformat }}.</p>
         </div>
         <span class="submission-or">or</span>
+        {% endif %}
         <div>
-            <label class="submission-label" for="upload">Upload a file</label>
-            <input id="upload" name="file" type="file" class="form-control-file" accept="{{ (text_formats + ['.pdf', '.png', '.jpg', '.jpeg', '.webp'])|join(',') }}">
+            <label class="submission-label" for="upload">Upload files or archives</label>
+            <input id="upload" name="file" type="file" class="form-control-file" multiple {% if files_only %}required{% endif %}>
             <div class="submission-drop" id="file-drop" hidden>
                 <span class="submission-drop-icon" aria-hidden="true"><i class="fas fa-file-alt"></i></span>
-                <strong id="file-name" role="status">Drag and drop a file here</strong>
+                <strong id="file-name" role="status">Drop files or archives here</strong>
                 <div>
                     <button class="btn btn-outline-secondary" type="button" id="choose-file">Browse files</button>
-                    <button class="btn btn-link" type="button" id="remove-file" hidden>Remove file</button>
+                    <button class="btn btn-link" type="button" id="remove-file" hidden>Clear selection</button>
                 </div>
+            </div>
+            <div class="mt-3" id="archive-options">
+                <label for="archive-password" class="submission-label">Archive password <span class="font-weight-normal">(optional)</span></label>
+                <input type="text" id="archive-password" name="archive_password" class="form-control" autocomplete="off"
+                       autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="1024" aria-describedby="archive-hint">
+                <p class="submission-hint" id="archive-hint">One password applies to all ZIP and 7z archives in this submission, including nested archives. AIL clears it when processing starts or after one hour.</p>
             </div>
             <details>
                 <summary>Supported files and limits</summary>
                 <ul>
+                    <li>Up to {{ max_uploads }} uploads and {{ batch_limit|filesizeformat }} total per submission. You can add more files later.</li>
+                    <li>ZIP, TAR, TAR.GZ, TGZ, GZIP and 7z archives.</li>
+                    <li>Up to {{ max_depth }} archive levels, {{ max_entries }} entries and {{ expanded_limit|filesizeformat }} expanded across the submission.</li>
                     {% if text_formats %}<li>UTF-8 text ({{ text_formats|join(', ') }}) up to {{ text_limit|filesizeformat }}.</li>{% endif %}
                     <li>Still PNG, JPEG or WebP up to {{ image_limit|filesizeformat }} and 25 MP.</li>
                     <li>PDF up to {{ pdf_limit|filesizeformat }}. AIL converts new PDFs to PDF/A before analysis.</li>
@@ -83,6 +104,20 @@
             </details>
         </div>
     </div>
+    <section class="submission-dataset">
+        {% if target %}
+            <input type="hidden" name="dataset" value="{{ target.id }}">
+            {% if target.parent %}<input type="hidden" name="parent" value="{{ target.parent }}">{% endif %}
+            <div class="submission-label">Adding files under</div>
+            <a class="submission-target" href="{{ url_for('objects_browse.dataset', dataset_id=target.id, parent=target.parent or none) }}">{{ target.name }}{% if target.path %} / {{ target.path }}{% endif %}</a>
+        {% else %}
+            <label for="dataset-name" class="submission-label">New public dataset name <span class="font-weight-normal" id="dataset-hint">{{ '(required)' if files_only else '(required for multiple files or archives)' }}</span></label>
+            <input type="text" name="dataset_name" id="dataset-name" maxlength="200" class="form-control"
+                   value="{{ request.form.get('dataset_name', '') }}" aria-describedby="dataset-visibility" {% if files_only %}required{% endif %}>
+            <p class="submission-hint"><a href="{{ url_for('objects_browse.datasets') }}">Add files to an existing dataset</a></p>
+        {% endif %}
+        <p class="submission-hint" id="dataset-visibility">Everyone on this AIL instance can browse datasets, including filenames and linked objects. Unsupported or oversized files keep only their names and hashes. Your receipt stays private to you and admins.</p>
+    </section>
     <footer class="submission-actions">
         <p class="submission-error" id="submit-error" role="alert">{{ error or '' }}</p>
         <button type="submit" class="btn btn-primary"><i class="fas fa-paper-plane mr-1" aria-hidden="true"></i> Submit for analysis</button>
@@ -96,11 +131,30 @@
     const removeFile = document.getElementById('remove-file');
     const error = document.getElementById('submit-error');
 
+    const datasetName = document.getElementById('dataset-name');
+    const newDataset = Boolean(datasetName && datasetName.required);
+    const archiveSuffixes = {{ archive_suffixes|tojson }};
+    const archiveOptions = document.getElementById('archive-options');
+    const archivePassword = document.getElementById('archive-password');
+
     function showSelection() {
-        const file = upload.files[0];
+        const files = Array.from(upload.files);
+        const file = files[0];
+        const multiple = files.length > 1;
+        const hasArchive = files.some(input => archiveSuffixes.some(suffix => input.name.toLowerCase().endsWith(suffix)));
+        archiveOptions.hidden = !hasArchive;
+        archivePassword.disabled = !hasArchive;
+        if (!hasArchive) {
+            archivePassword.value = '';
+        }
+        if (datasetName) {
+            datasetName.required = newDataset || multiple || hasArchive;
+            document.getElementById('dataset-hint').textContent = datasetName.required ? '(required)' : '(required for multiple files or archives)';
+        }
         dropzone.classList.toggle('has-file', Boolean(file));
-        document.getElementById('file-name').textContent = file ? file.name : 'Drag and drop a file here';
-        choose.textContent = file ? 'Change file' : 'Browse files';
+        const summary = multiple ? files.length + ' files selected' : file ? file.name : 'Drop files or archives here';
+        document.getElementById('file-name').textContent = summary;
+        choose.textContent = file ? 'Change selection' : 'Browse files';
         removeFile.hidden = !file;
     }
 
@@ -115,7 +169,7 @@
         error.textContent = '';
         showSelection();
     });
-    paste.addEventListener('input', () => {
+    paste?.addEventListener('input', () => {
         error.textContent = '';
     });
 
@@ -137,8 +191,7 @@
         if (!event.dataTransfer.types.includes('Files')) {
             return;
         }
-        if (event.dataTransfer.files.length !== 1) {
-            error.textContent = 'Drop one file at a time.';
+        if (!event.dataTransfer.files.length) {
             return;
         }
         upload.files = event.dataTransfer.files;
@@ -147,14 +200,26 @@
     });
 
     upload.form.addEventListener('submit', (event) => {
-        if (Boolean(paste.value.trim()) === Boolean(upload.files.length)) {
+        const files = Array.from(upload.files);
+        error.textContent = '';
+        if (Boolean(paste?.value.trim()) === Boolean(files.length)) {
+            error.textContent = files.length ? 'Clear the text or remove the selected files.' : 'Paste text or choose files to submit.';
+        } else if (paste?.value.trim() && datasetName?.value.trim()) {
+            error.textContent = 'Clear the dataset name to submit pasted text.';
+        } else if (files.length > {{ max_uploads }} || files.reduce((total, file) => total + file.size, 0) > {{ batch_limit }}) {
+            error.textContent = 'Choose at most {{ max_uploads }} files totaling up to {{ batch_limit|filesizeformat }}.';
+        }
+        if (error.textContent) {
             event.preventDefault();
-            error.textContent = upload.files.length ? 'Clear the text or remove the file to submit one input.' : 'Paste text or choose a file to submit.';
         }
     });
 
+    upload.required = false;
     upload.hidden = true;
     dropzone.hidden = false;
-    window.addEventListener('pageshow', showSelection);
+    window.addEventListener('pageshow', () => {
+        archivePassword.value = '';
+        showSelection();
+    });
 </script>
 {% endblock %}
