@@ -17,7 +17,11 @@
             <tbody>{% for row in rows %}
                 <tr>
                     <td><a href="{{ url_for('.result', job_id=row.uuid) }}">{{ row.name }}</a></td>
-                    <td>{{ 'PDF' if row.kind == 'pdf' else row.kind|capitalize }}</td>
+                    <td class="text-nowrap">
+                        {% set icon = icons.get(row.kind) %}
+                        {% if icon %}<i class="{{ icon.fa }} fa-{{ icon.icon }} fa-fw mr-1" aria-hidden="true"></i>{% endif %}
+                        {{ 'PDF' if row.kind == 'pdf' else row.kind|capitalize }}
+                    </td>
                     {% if all_users %}<td data-label="Submitted by">{{ row.owner }}</td>{% endif %}
                     <td><time>{{ row.created|submission_time }}</time></td>
                     <td class="row-state"><span class="submit-state {{ row.status }}">{{ row.status }}</span></td>

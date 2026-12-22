@@ -17,8 +17,9 @@ from werkzeug.wsgi import get_input_stream
 # Import Project packages
 ##################################
 from Role_Manager import form_csrf_token, login_read_only, login_user_no_api, no_cache, validate_form_csrf
+from blueprints.dashboard import ITEM_ICON
 from lib import ail_core, submissions
-from lib.objects import Datasets
+from lib.objects import Datasets, ail_objects
 
 # ============ VARIABLES ============
 submit = Blueprint('submit', __name__, template_folder=os.path.join(os.environ['AIL_FLASK'], 'templates/submit'))
@@ -70,7 +71,9 @@ def _history(all_users=False):
         abort(403)
     page = max(1, request.args.get('page', 1, type=int))
     rows, more = submissions.history(None if all_users else current_user.get_user_id(), page)
-    return render_template('submission_history.html', rows=rows, more=more, page=page, all_users=all_users)
+    icons = {kind: ail_objects.get_objs_class(kind)().get_icon() for kind in ('image', 'pdf', 'dataset')}
+    icons['text'] = ITEM_ICON
+    return render_template('submission_history.html', rows=rows, more=more, page=page, all_users=all_users, icons=icons)
 
 
 @submit.app_template_filter('submission_time')

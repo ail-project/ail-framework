@@ -284,6 +284,28 @@ def _enqueue(job_id, record):
     return job_id
 
 
+def delete(job_id):
+    """Delete a finished private receipt, preserving dataset imports and AIL objects.
+
+    Return False if the receipt is missing or is not Ready or Failed.
+    """
+    job_id = str(job_id)
+    key = f'submit:job:{job_id}'
+
+    def remove(pipe):
+        owner, status = pipe.hmget(key, 'owner', 'status')
+        if owner is None or status not in {'Ready', 'Failed'}:
+            return False
+        pipe.multi()
+        pipe.zrem(f'submit:user:{owner}', job_id)
+        pipe.zrem('submit:all', job_id)
+        pipe.srem('submitted:uuid', job_id)
+        pipe.delete(key)
+        return True
+
+    return db.transaction(remove, key, value_from_callable=True)
+
+
 def history(owner, page):
     index = f'submit:user:{owner}' if owner is not None else 'submit:all'
     start, end = ail_core.get_pagination_range(page, PAGE_SIZE)
@@ -291,7 +313,8 @@ def history(owner, page):
     with db.pipeline(transaction=False) as pipe:
         for job_id in ids[:PAGE_SIZE]:
             pipe.hmget(f'submit:job:{job_id}', SUMMARY)
-        rows = [dict(zip(SUMMARY, fields), uuid=job_id) for job_id, fields in zip(ids, pipe.execute())]
+        # A receipt can be deleted after reading the index.
+        rows = [dict(zip(SUMMARY, fields), uuid=job_id) for job_id, fields in zip(ids, pipe.execute()) if any(fields)]
     return rows, len(ids) > PAGE_SIZE
 
 
@@ -685,10 +708,11 @@ def _receipt(job_id, owner, is_admin):
 
 def _progress(job_id, job):
     """Only live progress belongs in the status response. Findings are loaded by result()."""
-    data = {'status': job['status'], 'errors': [f'{key[6:]}: {value}' for key, value in job.items() if key.startswith('error:')]}
+    data = {'status': job['status'], 'activity': [], 'errors': [f'{key[6:]}: {value}' for key, value in job.items() if key.startswith('error:')]}
+    is_dataset = job['kind'] == 'dataset'
     if job['status'] == 'Queued':
         data['message'] = 'Waiting for the submission worker.'
-    if job['kind'] == 'dataset':
+    if is_dataset:
         dataset = ail_objects.get_obj_from_global_id(job['root'])
         counts = {field: int(job.get(field, 0)) for field in ('entries', 'processed', 'linked', 'reused', 'unlinked', 'failed')}
         data['counts'] = counts
@@ -701,9 +725,9 @@ def _progress(job_id, job):
                 data['message'] = 'Importing files into the dataset.'
             else:
                 data['message'] = 'Waiting for analysis to finish.'
-        return data
+    else:
+        data['note'] = job.get('note')
 
-    data.update(activity=[], note=job.get('note'))
     if job['status'] != 'Analyzing':
         return data
     try:
@@ -713,10 +737,11 @@ def _progress(job_id, job):
     if 'updated' in progress:
         data['activity_scope'] = 'submission'
         data['activity'] = sorted({tuple(work[:3]) for _, work in _tracked_work(progress)})
-        if not data['activity']:
+        if not is_dataset and not data['activity']:
             converting = job['kind'] == 'pdf' and not job.get('root') and not data['errors']
             data['message'] = 'Converting the upload to PDF/A.' if converting else 'Processing the submission.'
-    else:
+    elif not is_dataset:
+        # A dataset may contain files from other submissions. Only show work tracked for this import.
         data['activity_scope'] = 'object'
         data['message'] = 'Submission tracking is unavailable. Showing any activity visible for the linked objects.'
         try:

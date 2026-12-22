@@ -252,12 +252,12 @@ class Dataset(AbstractObject):
         return None
 
     def get_svg_icon(self):
-        return {'style': 'fas', 'icon': '\uf1c0', 'color': '#17677d', 'radius': 5}
+        return {'style': 'fas', 'icon': '\uf1c0', 'color': '#2A9DAD', 'radius': 5}
 
     def get_link(self, flask_context=False):
         if flask_context:
             return url_for('objects_browse.dataset', dataset_id=self.id)
-        return f'{baseurl}/objects/datasets/{self.id}'
+        return f'{baseurl}/objects/dataset/{self.id}'
 
     def get_stats(self):
         with r_object.pipeline() as pipe:

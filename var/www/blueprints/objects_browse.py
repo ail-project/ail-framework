@@ -176,12 +176,12 @@ def datasets():
     ids = collection.get_ids(page, DATASET_PAGE_SIZE)
     owner = current_user.get_user_id() if current_user.is_in_role('user_no_api') else None
     activity = submissions.dataset_activity(ids, owner)
-    rows = [collection.obj_class(uid).get_meta(options={'tags'}) for uid in ids]
+    rows = [collection.obj_class(uid).get_meta(options={'tags', 'stats'}) for uid in ids]
     return render_template('objects/dataset/list.html', rows=rows, icon=collection.get_icon(), activity=activity,
                            page=page, more=collection.get_nb() > page * DATASET_PAGE_SIZE)
 
 
-@objects_browse.get('/objects/datasets/<uuid:dataset_id>', strict_slashes=False)
+@objects_browse.get('/objects/dataset/<uuid:dataset_id>', strict_slashes=False)
 @login_required
 @login_read_only
 @no_cache

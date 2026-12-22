@@ -70,7 +70,6 @@
         .submit .inventory-table td.entry-name {grid-column:1 / -1; min-width:0; width:auto}
         .submit .inventory-table td:nth-child(3) {grid-column:1}
         .submit .inventory-table td.entry-action {grid-column:2}
-        .inventory-table td:nth-child(3) a::before {content:'Open '}
     }
 </style>
 {% if activity %}{{ watch() }}{% endif %}
@@ -279,8 +278,14 @@
                             <div><a class="entry-copies" href="{{ url_for('.dataset', dataset_id=meta.id, q=row.sha256, duplicates=1) }}">{{ row.copies }} copies in dataset</a></div>
                         {% endif %}
                     </td>
-                    <td>{% if row.link %}<a href="{{ row.link }}">{{ 'PDF' if row.kind == 'pdf' else row.kind|capitalize }}</a>
-                        {% elif row.type == 'file' %}<span class="text-muted">Unlinked</span>{% else %}—{% endif %}</td>
+                    <td>
+                        {% if row.link %}
+                            <a class="text-nowrap" href="{{ row.link }}">
+                                <i class="{{ row.icon.fa }} fa-{{ row.icon.icon }} fa-fw mr-1" aria-hidden="true"></i>
+                                <span class="d-md-none">Open </span>{{ 'PDF' if row.kind == 'pdf' else row.kind|capitalize }}
+                            </a>
+                        {% elif row.type == 'file' %}<span class="text-muted">Unlinked</span>{% else %}—{% endif %}
+                    </td>
                     {% if can_add or can_remove %}
                     <td class="entry-action">
                         {% if row.name and can_add %}
