@@ -5,7 +5,7 @@ services:
       - ardb-server
       - /opt/AIL/configs/6382.conf
     healthcheck:
-      test: ["CMD", "redis-cli", "-p", "6382", "ping"]
+      test: ["CMD", "valkey-cli", "-p", "6382", "ping"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -108,10 +108,10 @@ services:
     working_dir: /opt/AIL/bin
   redis-cache:
     entrypoint:
-      - redis-server
+      - valkey-server
       - /opt/AIL/configs/6379.conf
     healthcheck:
-      test: ["CMD", "redis-cli", "-p", "6379", "ping"]
+      test: ["CMD", "valkey-cli", "-p", "6379", "ping"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -121,10 +121,10 @@ services:
       - ./configs:/opt/AIL/configs:ro
   redis-log:
     entrypoint:
-      - redis-server
+      - valkey-server
       - /opt/AIL/configs/6380.conf
     healthcheck:
-      test: ["CMD", "redis-cli", "-p", "6380", "ping"]
+      test: ["CMD", "valkey-cli", "-p", "6380", "ping"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -134,10 +134,10 @@ services:
       - ./configs:/opt/AIL/configs:ro
   redis-mixer-cache:
     entrypoint:
-      - redis-server
+      - valkey-server
       - /opt/AIL/configs/6381.conf
     healthcheck:
-      test: ["CMD", "redis-cli", "-p", "6381", "ping"]
+      test: ["CMD", "valkey-cli", "-p", "6381", "ping"]
       interval: 30s
       timeout: 10s
       retries: 5

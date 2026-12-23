@@ -48,12 +48,8 @@ sudo apt-get install -y 7zip
 # SUBMODULES #
 git submodule update --init --recursive
 
-# REDIS #
-test ! -d redis/ && git clone https://github.com/redis/redis.git
-pushd redis/
-git checkout 5.0
-make
-popd
+# Valkey
+./update/bin/Update_Valkey.sh
 
 # tlsh
 test ! -d tlsh && git clone https://github.com/trendmicro/tlsh.git
@@ -158,8 +154,7 @@ git describe --abbrev=0 --tags
 popd
 
 # LAUNCH Kvrocks
-bash ${AIL_BIN}/LAUNCH.sh -lkv &
-wait
+bash "$AIL_BIN/LAUNCH.sh" -lkv
 echo ""
 
 # create default user
@@ -167,6 +162,5 @@ pushd ${AIL_FLASK}
 python3 create_default_user.py
 popd
 
-bash ${AIL_BIN}/LAUNCH.sh -k &
-wait
+bash "$AIL_BIN/LAUNCH.sh" -k
 echo ""

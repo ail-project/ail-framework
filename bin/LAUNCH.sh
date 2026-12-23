@@ -10,10 +10,9 @@ YELLOW="\\033[1;33m"
 CYAN="\\033[1;36m"
 
 # Getting CWD where bash script resides
-DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd |sed 's/bin//' )"
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || exit 1
 export AIL_HOME="${DIR}"
-
-cd ${AIL_HOME}
+cd "$AIL_HOME" || exit 1
 
 if [ -e "${DIR}/AILENV/bin/python" ]; then
     ENV_PY="${DIR}/AILENV/bin/python"
@@ -26,13 +25,20 @@ fi
 
 export PATH=$AIL_VENV/bin:$PATH
 export PATH=$AIL_HOME:$PATH
-export PATH=$AIL_REDIS:$PATH
 export PATH=$AIL_KVROCKS:$PATH
 export PATH=$AIL_BIN:$PATH
 export PATH=$AIL_FLASK:$PATH
 
+# Existing virtual environments may only define AIL_REDIS.
+export AIL_VALKEY="${AIL_VALKEY:-$AIL_HOME/valkey/src}"
+export PATH="$AIL_VALKEY:$PATH"
+# Versioned update scripts through v7.2 still check this variable.
+export AIL_REDIS="$AIL_VALKEY"
+VALKEY_PORTS=(6379 6380 6381)
+
 function check_screens {
-    isredis=`screen -ls | egrep '[0-9]+.Redis_AIL' | cut -d. -f1`
+    isvalkey=$(screen -ls | grep -E '[0-9]+\.Valkey_AIL[[:space:]]' | cut -d. -f1)
+    isredis=$(screen -ls | grep -E '[0-9]+\.Redis_AIL[[:space:]]' | cut -d. -f1)
     isardb=`screen -ls | egrep '[0-9]+.ARDB_AIL' | cut -d. -f1`
     iskvrocks=`screen -ls | egrep '[0-9]+.KVROCKS_AIL' | cut -d. -f1`
     islogged=`screen -ls | egrep '[0-9]+.Logging_AIL' | cut -d. -f1`
@@ -60,7 +66,7 @@ function helptext {
     "$CYAN"
     - All the queuing modules.
     - All the processing modules.
-    - All Redis in memory servers.
+    - All Valkey in-memory servers.
     - All KVROCKS servers.
     "$DEFAULT"
     (Inside screen Daemons)
@@ -69,6 +75,8 @@ function helptext {
     -----
     LAUNCH.sh
       [-l  | --launchAuto]         LAUNCH DB + Scripts
+      [-lv | --launchValkey]       Launch Valkey (also -lr)
+      [-lvv| --launchValkeyVerify] Launch Valkey and wait for readiness (also -lrv)
       [-k  | --killAll]            Kill DB + Scripts
       [-r  | --restart]            Restart
       [-ks | --killscript]         Scripts
@@ -82,17 +90,44 @@ function helptext {
     "
 }
 
-function launching_redis {
-    conf_dir="${AIL_HOME}/configs/"
+function require_valkey_binary {
+    if ! command -v "$1" >/dev/null; then
+        echo "Missing $1. Run $AIL_HOME/update/bin/Update_Valkey.sh before starting AIL." >&2
+        exit 1
+    fi
+}
 
-    screen -dmS "Redis_AIL"
+function require_free_ports {
+    # Do not mistake another database's PONG for our own server.
+    local port
+    for port in "$@"; do
+        if (: <"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+            echo "Port $port is already in use. Stop the conflicting service before starting AIL." >&2
+            exit 1
+        fi
+    done
+}
+
+function launch_valkey {
+    local port
+    require_valkey_binary valkey-cli
+    if [[ $isredis ]]; then
+        echo "Redis_AIL is still running. Stop AIL with LAUNCH.sh -k before starting Valkey." >&2
+        exit 1
+    fi
+    if [[ $isvalkey ]]; then
+        echo "Valkey_AIL is already running"
+        return
+    fi
+    require_valkey_binary valkey-server
+    require_free_ports "${VALKEY_PORTS[@]}"
+
+    echo -e "${GREEN}\\t* Launching Valkey servers${DEFAULT}"
+    screen -dmS "Valkey_AIL" || exit 1
     sleep 0.1
-    echo -e $GREEN"\t* Launching Redis servers"$DEFAULT
-    screen -S "Redis_AIL" -X screen -t "6379" bash -c 'redis-server '$conf_dir'6379.conf ; read x'
-    sleep 0.1
-    screen -S "Redis_AIL" -X screen -t "6380" bash -c 'redis-server '$conf_dir'6380.conf ; read x'
-    sleep 0.1
-    screen -S "Redis_AIL" -X screen -t "6381" bash -c 'redis-server '$conf_dir'6381.conf ; read x'
+    for port in "${VALKEY_PORTS[@]}"; do
+        screen -S "Valkey_AIL" -X screen -t "$port" valkey-server "$AIL_HOME/configs/$port.conf" || exit 1
+    done
 }
 
 function launching_ardb {
@@ -107,20 +142,18 @@ function launching_ardb {
 }
 
 function launching_kvrocks {
-    conf_dir="${AIL_HOME}/configs"
-
-    screen -dmS "KVROCKS_AIL"
-    sleep 0.1
-    echo -e $GREEN"\t* Launching KVROCKS servers"$DEFAULT
-
-    sleep 0.1
-    if [ -f "./kvrocks/build/kvrocks" ]; then
-        screen -S "KVROCKS_AIL" -X screen -t "6383" bash -c 'cd '${AIL_HOME}'; ./kvrocks/build/kvrocks -c '$conf_dir'/6383.conf ; read x'
-    elif [ -f "/usr/bin/kvrocks" ]; then
-        screen -S "KVROCKS_AIL" -X screen -t "6383" bash -c 'cd '${AIL_HOME}'; kvrocks -c '$conf_dir'/6383.conf ; read x'
-    else
-        echo -e $RED"\t* KVROCKS is not installed."$DEFAULT
+    local server="$AIL_HOME/kvrocks/build/kvrocks"
+    require_free_ports 6383
+    if [[ ! -x $server ]]; then
+        server=$(command -v kvrocks) || {
+            echo "Kvrocks is not installed." >&2
+            exit 1
+        }
     fi
+    echo -e $GREEN"\t* Launching KVROCKS servers"$DEFAULT
+    screen -dmS "KVROCKS_AIL" || exit 1
+    sleep 0.1
+    screen -S "KVROCKS_AIL" -X screen -t "6383" "$server" -c "$AIL_HOME/configs/6383.conf" || exit 1
 }
 
 function launching_logs {
@@ -336,109 +369,43 @@ function launching_scripts {
 
 }
 
-function shutting_down_redis_servers {
-    array=("$@")
-    redis_dir=${AIL_HOME}/redis/src
-    for port in "${array[@]}";
-        do
-            bash -c "${redis_dir}/redis-cli -p ${port} -a ail SHUTDOWN"
-            sleep 0.1
-        done
-}
-
-function shutting_down_redis {
-    ports=("6379" "6380" "6381")
-    shutting_down_redis_servers "${ports[@]}"
-}
-
-function shutting_down_ardb {
-    ports=("6382")
-    shutting_down_redis_servers "${ports[@]}"
-}
-
-function shutting_down_kvrocks {
-    ports=("6383")
-    shutting_down_redis_servers "${ports[@]}"
-}
-
-function checking_redis_servers {
-    db_name=$1
+# Only Kvrocks requires a password. Keep it out of the command line.
+function database_cli {
+    local port=$1
     shift
-    array=("$@")
-    redis_dir="${AIL_HOME}/redis/src"
-    flag_db=0
-    for port in "${array[@]}";
-        do
-            sleep 0.2
-            bash -c "${redis_dir}/redis-cli -p ${port} -a ail PING | grep "PONG" &> /dev/null"
-            if [ ! $? == 0 ]; then
-                echo -e "${RED}\t${port} ${db_name} not ready${DEFAULT}"
-                flag_db=1
-            fi
-        done
-    return $flag_db;
-}
-
-function checking_redis {
-    ports=("6379" "6380" "6381")
-    checking_redis_servers "Redis" "${ports[@]}"
-    return $?
-}
-
-function checking_ardb {
-    ports=("6382")
-    checking_redis_servers "ARDB" "${ports[@]}"
-    return $?
-}
-
-function checking_kvrocks {
-    ports=("6383")
-    checking_redis_servers "KVROCKS" "${ports[@]}"
-    return $?
-}
-
-function wait_until_redis_is_ready {
-    redis_not_ready=true
-    while $redis_not_ready; do
-        if checking_redis; then
-            redis_not_ready=false;
-        else
-            sleep 1
-        fi
-    done
-    echo -e $YELLOW"\t* Redis Launched"$DEFAULT
-}
-
-function wait_until_ardb_is_ready {
-    ardb_not_ready=true;
-    while $ardb_not_ready; do
-        if checking_ardb; then
-            ardb_not_ready=false
-        else
-            sleep 3
-        fi
-    done
-    echo -e $YELLOW"\t* ARDB Launched"$DEFAULT
-}
-
-function wait_until_kvrocks_is_ready {
-    not_ready=true;
-    while $not_ready; do
-        if checking_kvrocks; then
-            not_ready=false
-        else
-            sleep 3
-        fi
-    done
-    echo -e $YELLOW"\t* KVROCKS Launched"$DEFAULT
-}
-
-function launch_redis {
-    if [[ ! $isredis ]]; then
-        launching_redis;
-    else
-        echo -e $RED"\t* A screen is already launched"$DEFAULT
+    if [[ $port == 6383 ]]; then
+        local -x VALKEYCLI_AUTH=ail
     fi
+    if [[ $1 == PING ]]; then
+        timeout 5 valkey-cli -e -p "$port" PING
+    else
+        valkey-cli -e -p "$port" "$@"
+    fi
+}
+
+function checking_servers {
+    local port
+    for port in "$@"; do
+        if [[ $(database_cli "$port" PING 2>/dev/null) != PONG ]]; then
+            echo -e "${RED}\\tPort $port not ready${DEFAULT}"
+            return 1
+        fi
+    done
+}
+
+function wait_for_servers {
+    local name=$1
+    local deadline=$((SECONDS + 120))
+    shift
+    require_valkey_binary valkey-cli
+    until checking_servers "$@"; do
+        if (( SECONDS >= deadline )); then
+            echo "Timed out waiting for $name. Check the $name screen and configuration." >&2
+            exit 1
+        fi
+        sleep 1
+    done
+    echo -e "${YELLOW}\\t* $name Launched${DEFAULT}"
 }
 
 function launch_ardb {
@@ -450,6 +417,7 @@ function launch_ardb {
 }
 
 function launch_kvrocks {
+    require_valkey_binary valkey-cli
     if [[ ! $iskvrocks ]]; then
         launching_kvrocks;
     else
@@ -466,23 +434,10 @@ function launch_logs {
 }
 
 function launch_scripts {
-    if [[ ! $isscripted ]]; then ############################# is core
-      sleep 1
-        if checking_redis && checking_kvrocks; then
-            launching_scripts;
-        else
-            no_script_launched=true
-            while $no_script_launched; do
-                echo -e $YELLOW"\tScript not started, waiting 5 more secondes"$DEFAULT
-                sleep 5
-                if checking_redis && checking_kvrocks; then
-                    launching_scripts;
-                    no_script_launched=false
-                else
-                    echo -e $RED"\tScript not started"$DEFAULT
-                fi;
-            done
-        fi;
+    if [[ ! $isscripted ]]; then
+        wait_for_servers Valkey "${VALKEY_PORTS[@]}"
+        wait_for_servers KVROCKS 6383
+        launching_scripts
     else
         echo -e $RED"\t* A screen is already launched"$DEFAULT
     fi
@@ -526,36 +481,42 @@ function killscript {
 }
 
 function killall {
-    if [[ $isredis || $isardb || $iskvrocks || $islogged || $is_ail_2_ail || $isscripted || $isflasked || $isfeeded || $is_ail_core || $is_ail_2_ail ]]; then
-        if [[ $isredis ]]; then
-            echo -e $GREEN"Gracefully closing redis servers"$DEFAULT
-            shutting_down_redis;
-            sleep 0.2
+    local port
+    if [[ $isvalkey || $isredis || $isardb || $iskvrocks ]]; then
+        require_valkey_binary valkey-cli
+    fi
+    if [[ $isvalkey || $isredis || $isardb || $iskvrocks || $islogged || $is_ail_2_ail || $isscripted || $isflasked || $isfeeded || $is_ail_core ]]; then
+        if [[ $isvalkey || $isredis ]]; then
+            echo -e "${GREEN}Gracefully closing in-memory servers${DEFAULT}"
+            for port in "${VALKEY_PORTS[@]}"; do
+                database_cli "$port" SHUTDOWN
+            done
         fi
         if [[ $isardb ]]; then
             echo -e $GREEN"Gracefully closing ardb servers"$DEFAULT
-            shutting_down_ardb;
+            database_cli 6382 SHUTDOWN
         fi
         if [[ $iskvrocks ]]; then
             echo -e $GREEN"Gracefully closing Kvrocks servers"$DEFAULT
-            shutting_down_kvrocks;
+            database_cli 6383 SHUTDOWN
         fi
         echo -e $GREEN"Killing all"$DEFAULT
-        kill $isredis $isardb $iskvrocks $islogged $is_ail_core $isscripted $isflasked $isfeeded $is_ail_2_ail
+        kill $isvalkey $isredis $isardb $iskvrocks $islogged $is_ail_core $isscripted $isflasked $isfeeded $is_ail_2_ail
         sleep 0.2
         echo -e $ROSE`screen -ls`$DEFAULT
-        echo -e $GREEN"\t* $isredis $isardb $iskvrocks $islogged $isscripted $is_ail_2_ail $isflasked $isfeeded $is_ail_core killed."$DEFAULT
+        echo -e $GREEN"\t* $isvalkey $isredis $isardb $iskvrocks $islogged $isscripted $is_ail_2_ail $isflasked $isfeeded $is_ail_core killed."$DEFAULT
     else
         echo -e $RED"\t* No screen to kill"$DEFAULT
     fi
 }
 
 function _set_kvrocks_namespace() {
-  bash -c "${redis_dir}/redis-cli -p ${port} -a ail namespace add $1 $2"
+  database_cli 6383 namespace add "$1" "$2"
 }
 
 function set_kvrocks_namespaces() {
-  if checking_kvrocks; then
+  require_valkey_binary valkey-cli
+  if checking_servers 6383; then
     _set_kvrocks_namespace "cor"  "ail_correls"
     _set_kvrocks_namespace "obj"  "ail_objs"
     _set_kvrocks_namespace "isim" "ail_image_similarity"
@@ -576,13 +537,13 @@ function update() {
         exitStatus=$?
         if [ $exitStatus -ge 1 ]; then
             echo -e $RED"\t* Update Error"$DEFAULT
-            exit
+            exit 1
         fi
     fi
 
     if [ $exitStatus -ge 1 ]; then
         echo -e $RED"\t* Update Error"$DEFAULT
-        exit
+        exit 1
     fi
 
 }
@@ -605,23 +566,24 @@ function launch_tests() {
   echo -e ""
   echo -e $GREEN"AIL SCREENS:"$DEFAULT
   echo -e $ROSE`screen -ls`$DEFAULT
-  echo -e $GREEN"\t* Redis:   $isredis"$DEFAULT
-  echo -e $GREEN"\t* Kvrocks: $iskvrocks $isscripted $isflasked"$DEFAULT
+  echo -e $GREEN"\t* Valkey:  $isvalkey"$DEFAULT
+  echo -e $GREEN"\t* Kvrocks: $iskvrocks"$DEFAULT
   echo -e $GREEN"\t* Modules: $isscripted"$DEFAULT
   echo -e $GREEN"\t* Flask:   $isflasked"$DEFAULT
   echo -e ""
   echo -e ""
-  python3 -m nose2 --start-dir $tests_dir --coverage $bin_dir --with-coverage test_api test_modules test_api_crawler
+  python3 -m nose2 --start-dir $tests_dir --coverage $bin_dir --with-coverage test_valkey test_api test_modules test_api_crawler
   exit $?
 }
 
 function reset_password() {
   echo -e "\t* Resetting UI admin password..."
-  if checking_kvrocks && checking_redis; then
+  require_valkey_binary valkey-cli
+  if checking_servers 6383 "${VALKEY_PORTS[@]}"; then
       python ${AIL_HOME}/var/www/create_default_user.py &
       wait
   else
-      echo -e $RED"\t* Error: Please launch all Redis and ARDB servers"$DEFAULT
+      echo -e $RED"\t* Error: Please launch all Valkey and Kvrocks servers"$DEFAULT
       exit
   fi
 }
@@ -631,7 +593,7 @@ function launch_all {
     if [[ "${AIL_SKIP_UPDATE:-0}" != "1" ]]; then
         update;
     fi
-    launch_redis;
+    launch_valkey;
     launch_kvrocks;
     launch_scripts;
     launch_flask;
@@ -639,7 +601,7 @@ function launch_all {
 
 function menu_display {
 
-  options=("Redis" "Kvrocks" "Scripts" "Flask" "Killall" "Update" "Update-config" "Update-thirdparty")
+  options=("Valkey" "Kvrocks" "Scripts" "Flask" "Killall" "Update" "Update-config" "Update-thirdparty")
 
   menu() {
       echo "What do you want to Launch?:"
@@ -664,8 +626,8 @@ function menu_display {
   for i in ${!options[@]}; do
       if [[ "${choices[i]}" ]]; then
           case ${options[i]} in
-              Redis)
-                  launch_redis;
+              Valkey)
+                  launch_valkey;
                   ;;
               Kvrocks)
                   launch_kvrocks;
@@ -711,19 +673,24 @@ while [ "$1" != "" ]; do
         -l | --launchAuto )             check_screens;
                                         launch_all "automatic";
                                         ;;
-        -lr | --launchRedis )           check_screens;
-                                        launch_redis;
+        -lv | --launchValkey | -lr | --launchRedis )
+                                        check_screens;
+                                        launch_valkey;
                                         ;;
         -la | --launchARDB )            launch_ardb;
                                         ;;
         -lk | --launchKVROCKS )         check_screens;
                                         launch_kvrocks;
                                         ;;
-        -lrv | --launchRedisVerify )    launch_redis;
-                                        wait_until_redis_is_ready;
+        -lvv | --launchValkeyVerify | -lrv | --launchRedisVerify )
+                                        check_screens;
+                                        launch_valkey;
+                                        wait_for_servers Valkey "${VALKEY_PORTS[@]}";
                                         ;;
-        -lkv | --launchKVORCKSVerify )  launch_kvrocks;
-                                        wait_until_kvrocks_is_ready;
+        -lkv | --launchKVROCKSVerify | --launchKVORCKSVerify )
+                                        check_screens;
+                                        launch_kvrocks;
+                                        wait_for_servers KVROCKS 6383;
                                         ;;
         --set_kvrocks_namespaces )      set_kvrocks_namespaces;
                                         ;;

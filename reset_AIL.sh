@@ -92,20 +92,13 @@ function reset_dir {
 }
 
 function flush_DB_keep_user {
-  bash ${AIL_BIN}LAUNCH.sh -lkv &
-  wait
-  echo ""
-  pushd redis/src
-    ./redis-cli -p 6383 -a ail_correls FLUSHDB;
-    ./redis-cli -p 6383 -a ail_crawlers FLUSHDB;
-    ./redis-cli -p 6383 -a ail_dups FLUSHDB;
-    ./redis-cli -p 6383 -a ail_objs FLUSHDB;
-    ./redis-cli -p 6383 -a ail_stats FLUSHDB;
-    ./redis-cli -p 6383 -a ail_tags FLUSHDB;
-    ./redis-cli -p 6383 -a ail_trackers FLUSHDB;
-    echo "KVROCKS FLUSHED"
-  popd
-  bash ${AIL_BIN}LAUNCH.sh -k
+  local namespace
+  bash "$AIL_BIN/LAUNCH.sh" -lkv || exit 1
+  for namespace in ail_correls ail_crawlers ail_dups ail_objs ail_stats ail_tags ail_trackers; do
+    VALKEYCLI_AUTH="$namespace" valkey-cli -e -p 6383 FLUSHDB || exit 1
+  done
+  echo "KVROCKS FLUSHED"
+  bash "$AIL_BIN/LAUNCH.sh" -k
 }
 
 function validate_reset {
@@ -127,6 +120,11 @@ function validate_reset {
 }
 
 function soft_reset {
+  export PATH="${AIL_VALKEY:-$AIL_HOME/valkey/src}:$PATH"
+  if ! command -v valkey-cli >/dev/null; then
+    echo "Missing valkey-cli. Run $AIL_HOME/update/bin/Update_Valkey.sh first." >&2
+    exit 1
+  fi
   validate_reset;
   reset_dir;
   flush_DB_keep_user;

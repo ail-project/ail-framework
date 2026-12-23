@@ -1,5 +1,5 @@
 [Unit]
-Description=AIL-Framework: Redis services
+Description=AIL-Framework: Valkey services
 
 [Service]
 Restart=always

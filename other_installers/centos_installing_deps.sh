@@ -50,12 +50,8 @@ sudo yum -y -q --enablerepo=powertools install libstdc++-static
 git submodule init
 git submodule update
 
-# REDIS #
-test ! -d redis/ && git clone https://github.com/antirez/redis.git
-pushd redis/
-git checkout 5.0
-make
-popd
+# Valkey
+./update/bin/Update_Valkey.sh
 
 # Faup
 test ! -d faup/ && git clone https://github.com/stricaud/faup.git

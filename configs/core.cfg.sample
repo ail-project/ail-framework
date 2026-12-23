@@ -175,7 +175,7 @@ max_execution_time = 120
 [Tracker_Regex]
 max_execution_time = 60
 
-##### Redis #####
+##### Valkey (keep the Redis_* section names for existing clients) #####
 [Redis_Cache]
 host = localhost
 port = 6379

@@ -54,22 +54,14 @@
     - unzip
     - wget
 
-- name: Clone redis from GitHub
-  git:
-    repo: 'https://github.com/antirez/redis.git'
-    dest: /tmp/redis
-
-- name: Compile and install redis and clean afterwards
-  shell: |
-    cd /tmp/redis && \
-    make install && \
-    rm -rf /tmp/redis
-
 - name: Clone the AIL repository
   git:
     repo: 'https://github.com/ail-project/ail-framework.git'
     dest: /opt/AIL-framework
     update: yes
+
+- name: Build Valkey
+  command: /opt/AIL-framework/update/bin/Update_Valkey.sh
 
 - name: Clone the redis-leveldb repository
   git: repo='https://github.com/KDr2/redis-leveldb.git'
@@ -135,7 +127,7 @@
             echo export AIL_HOME=$PWD >> ./AILENV/bin/activate &&
             echo export AIL_BIN=$PWD/bin/ >> ./AILENV/bin/activate &&
             echo export AIL_FLASK=$PWD/var/www/ >> ./AILENV/bin/activate &&
-            echo export AIL_REDIS=/usr/bin/ >> ./AILENV/bin/activate &&
+            echo export AIL_VALKEY=/opt/AIL-framework/valkey/src/ >> ./AILENV/bin/activate &&
             echo export AIL_LEVELDB=/opt/redis-leveldb/ >> ./AILENV/bin/activate &&
             . ./AILENV/bin/activate;
         fi

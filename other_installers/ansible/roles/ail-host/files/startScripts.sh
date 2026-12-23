@@ -1,12 +1,13 @@
 #!/bin/bash
 
-# Wait for all redis instances to start
-while true; do redis-cli -p 6379 PING && break; sleep 1; done
-while true; do redis-cli -p 6380 PING && break; sleep 1; done
-while true; do redis-cli -p 6381 PING && break; sleep 1; done
-while true; do redis-cli -p 6382 PING && break; sleep 1; done
+# Wait for the Valkey instances.
+for port in 6379 6380 6381; do
+    until /opt/AIL-framework/valkey/src/valkey-cli -p "$port" PING | grep -qx PONG; do
+        sleep 1
+    done
+done
 
-# Wait for redis to initialize - otherwise CurveManageTopSets.py
+# Wait for Valkey to initialize - otherwise CurveManageTopSets.py
 # might crash
 sleep 10
 
@@ -32,7 +33,7 @@ cd /opt/AIL-framework/bin/
 /opt/AIL-framework/bin/Credential.py &
 /opt/AIL-framework/bin/Curve.py &
 
-# This crashes if redis isn't ready - execute it in a loop
+# This crashes if Valkey isn't ready - execute it in a loop
 bash -c "while true; do /opt/AIL-framework/bin/CurveManageTopSets.py; done" &
 
 /opt/AIL-framework/bin/Indexer.py &

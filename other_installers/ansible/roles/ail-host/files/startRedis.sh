@@ -1,7 +1,7 @@
 #!/bin/bash
 
-cd /opt/AIL-framework/configs && \
-/bin/bash -c "/usr/bin/redis-server /opt/AIL-framework/configs/6379.conf &" && \
-/bin/bash -c "/usr/bin/redis-server  /opt/AIL-framework/configs/6380.conf &" && \
-/bin/bash -c "/usr/bin/redis-server /opt/AIL-framework/configs/6381.conf &" && \
-/bin/bash -c "/usr/bin/redis-server /opt/AIL-framework/configs/6382.conf"
+cd /opt/AIL-framework/configs || exit 1
+server=/opt/AIL-framework/valkey/src/valkey-server
+"$server" 6379.conf &
+"$server" 6380.conf &
+exec "$server" 6381.conf
