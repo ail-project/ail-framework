@@ -5,18 +5,20 @@ is needed. Valkey ignores existing Redis dumps and leaves them untouched.
 Automatic snapshots and append-only files are disabled. Persistent AIL data
 stays in Kvrocks on port 6383.
 
-From the AIL root, stop the old installation, pull the new code and start AIL.
-Let any work you want to finish drain from the queues before stopping.
+The [v7.3 update](v7.3/Update.sh) stops the workers and the old `Redis_AIL`
+screen first. It builds Valkey if the server or CLI is missing, then starts
+Valkey and checks all three ports and Kvrocks before recording the new
+version. Let the queues drain before upgrading if you want pending work to
+finish. If the build fails, fix the error and rerun the update. AIL stays
+stopped until the upgrade succeeds.
+
+With automatic updates enabled, start AIL as usual after pulling v7.3.
+If automatic updates are disabled, run the manual updater first.
 
 ```bash
-./bin/LAUNCH.sh -k
-git pull --ff-only
-./update/bin/Update_Valkey.sh
+./bin/LAUNCH.sh -u
 ./bin/LAUNCH.sh -l
 ```
-
-If you already pulled the new code, build Valkey before running `-k`. The
-new launcher uses `valkey-cli` to stop the old `Redis_AIL` screen too.
 
 Keep the `Redis_*` and `RedisPubSub` sections in `configs/core.cfg`. AIL uses
 the redis-py client for Valkey and Kvrocks. Existing virtual environments

@@ -12,7 +12,6 @@ Update AIL clone and fork
 import configparser
 import os
 import re
-import shutil
 import sys
 import argparse
 
@@ -233,16 +232,6 @@ def get_git_upper_tags_remote(current_tag, is_fork):
             aborting_update()
             sys.exit(0)
 
-def ensure_valkey():
-    # Older AILENV activation scripts only set AIL_REDIS. Versioned migrations
-    # can start databases as soon as the new launcher has been pulled.
-    home = os.environ['AIL_HOME']
-    directory = os.environ.get('AIL_VALKEY') or os.path.join(home, 'valkey', 'src')
-    path = os.pathsep.join((directory, os.environ['PATH']))
-    if not all(shutil.which(binary, path=path) for binary in ('valkey-server', 'valkey-cli')):
-        subprocess.run(['bash', os.path.join(home, 'update', 'bin', 'Update_Valkey.sh')], check=True)
-
-
 def update_ail(current_tag, list_upper_tags_remote, current_version_path, is_fork):
     print(f'{TERMINAL_YELLOW}git checkout master:{TERMINAL_DEFAULT}')
     process = subprocess.run(['git', 'checkout', 'master'], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -301,7 +290,6 @@ def update_ail(current_tag, list_upper_tags_remote, current_version_path, is_for
             #     print()
             #     exit(0)
 
-            ensure_valkey()
             if list_upper_tags_remote:
                 for v_update in list_upper_tags_remote:
                     if is_fork:

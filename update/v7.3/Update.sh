@@ -2,8 +2,19 @@
 set -eu
 
 : "${AIL_HOME:?Activate the AIL virtual environment before upgrading.}"
-: "${AIL_BIN:?}" "${AIL_FLASK:?}" "${AIL_REDIS:?}" "${AIL_KVROCKS:?}"
+: "${AIL_BIN:?}" "${AIL_FLASK:?}" "${AIL_KVROCKS:?}"
 ail_python="$AIL_HOME/AILENV/bin/python"
+
+# Stop the workers and the old cache using the installed Redis CLI.
+bash "$AIL_BIN/LAUNCH.sh" -ks --stopLegacyRedis
+
+# Existing virtual environments only set AIL_REDIS.
+export AIL_VALKEY="${AIL_VALKEY:-$AIL_HOME/valkey/src}"
+export PATH="$AIL_VALKEY:$PATH"
+if ! command -v valkey-server >/dev/null || ! command -v valkey-cli >/dev/null; then
+    bash "$AIL_HOME/update/bin/Update_Valkey.sh" 2>&1
+    export AIL_VALKEY="$AIL_HOME/valkey/src"
+fi
 
 "$ail_python" -m pip install Pillow 'indra-ocr>=1.3.1'
 
@@ -42,7 +53,6 @@ if ! check_pdf_tools; then
     check_pdf_tools
 fi
 
-bash "$AIL_BIN/LAUNCH.sh" -ks
-bash "$AIL_BIN/LAUNCH.sh" -lrv
+bash "$AIL_BIN/LAUNCH.sh" --launchValkeyVerify
 bash "$AIL_BIN/LAUNCH.sh" -lkv
 "$ail_python" "$AIL_HOME/update/v7.3/Update.py"

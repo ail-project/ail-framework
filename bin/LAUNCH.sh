@@ -32,8 +32,9 @@ export PATH=$AIL_FLASK:$PATH
 # Existing virtual environments may only define AIL_REDIS.
 export AIL_VALKEY="${AIL_VALKEY:-$AIL_HOME/valkey/src}"
 export PATH="$AIL_VALKEY:$PATH"
+LEGACY_REDIS_CLI="${AIL_REDIS:-$AIL_HOME/redis/src}/redis-cli"
 # Versioned update scripts through v7.2 still check this variable.
-export AIL_REDIS="$AIL_VALKEY"
+export AIL_REDIS="${AIL_REDIS:-$AIL_VALKEY}"
 VALKEY_PORTS=(6379 6380 6381)
 
 function check_screens {
@@ -373,6 +374,14 @@ function launching_scripts {
 function database_cli {
     local port=$1
     shift
+    # During the v7.3 upgrade the old cache stops before Valkey is installed.
+    if [[ $1 == SHUTDOWN && -x $LEGACY_REDIS_CLI ]] && ! command -v valkey-cli >/dev/null; then
+        if [[ $port == 6383 ]]; then
+            local -x REDISCLI_AUTH=ail
+        fi
+        "$LEGACY_REDIS_CLI" -p "$port" "$@"
+        return
+    fi
     if [[ $port == 6383 ]]; then
         local -x VALKEYCLI_AUTH=ail
     fi
@@ -480,10 +489,31 @@ function killscript {
     fi
 }
 
+function stop_legacy_redis {
+    local port
+    if [[ $isredis ]]; then
+        echo "Stopping the Redis_AIL cache for the Valkey upgrade"
+        if [[ ! -x $LEGACY_REDIS_CLI ]]; then
+            require_valkey_binary valkey-cli
+        fi
+        for port in "${VALKEY_PORTS[@]}"; do
+            if ! database_cli "$port" SHUTDOWN NOSAVE && (: <"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+                echo "Could not stop Redis on port $port." >&2
+                exit 1
+            fi
+        done
+        kill $isredis
+        sleep 0.2
+        require_free_ports "${VALKEY_PORTS[@]}"
+    fi
+}
+
 function killall {
     local port
     if [[ $isvalkey || $isredis || $isardb || $iskvrocks ]]; then
-        require_valkey_binary valkey-cli
+        if [[ $isvalkey || ! -x $LEGACY_REDIS_CLI ]]; then
+            require_valkey_binary valkey-cli
+        fi
     fi
     if [[ $isvalkey || $isredis || $isardb || $iskvrocks || $islogged || $is_ail_2_ail || $isscripted || $isflasked || $isfeeded || $is_ail_core ]]; then
         if [[ $isvalkey || $isredis ]]; then
@@ -592,6 +622,8 @@ function launch_all {
     checking_configuration;
     if [[ "${AIL_SKIP_UPDATE:-0}" != "1" ]]; then
         update;
+        # A versioned update can replace Redis_AIL and start both databases.
+        check_screens;
     fi
     launch_valkey;
     launch_kvrocks;
@@ -704,6 +736,9 @@ while [ "$1" != "" ]; do
                                         ;;
         -ks | --killscript )            check_screens;
                                         killscript;
+                                        ;;
+        --stopLegacyRedis )             check_screens;
+                                        stop_legacy_redis;
                                         ;;
         -m | --menu )                   menu_display;
                                         ;;
