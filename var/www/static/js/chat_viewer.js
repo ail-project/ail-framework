@@ -109,20 +109,6 @@
         window.addEventListener('load', () => jumpToMessage(currentMessage), {once: true});
     }
 
-    const slider = viewer.querySelector('#chat-image-visibility');
-    function updateImages(value) {
-        slider.value = value;
-        viewer.style.setProperty('--object-image-blur', `${15 - value}px`);
-        slider.setAttribute('aria-valuetext', value === 15 ? 'Revealed' : `${(15 - value).toFixed(1)} pixel blur`);
-        viewer.querySelectorAll('[data-chat-image-level]').forEach(button => {
-            button.setAttribute('aria-pressed', String(Number(button.dataset.chatImageLevel) === value));
-        });
-    }
-    if (slider) {
-        slider.addEventListener('input', () => updateImages(Number(slider.value)));
-        updateImages(Number(slider.value));
-    }
-
     let languageChart;
     function showLanguages(dialog) {
         const data = dialog.querySelector('#chat-language-data');
@@ -323,11 +309,6 @@
                     window.location.assign(origin);
                 }
             }
-            return;
-        }
-        const blur = event.target.closest('[data-chat-image-level]');
-        if (blur) {
-            updateImages(Number(blur.dataset.chatImageLevel));
             return;
         }
         const enlarge = event.target.closest('[data-chat-enlarge]');

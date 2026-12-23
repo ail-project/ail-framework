@@ -9,7 +9,7 @@
   <!-- Core CSS -->
 	<link href="{{ url_for('static', filename='css/bootstrap4.min.css') }}" rel="stylesheet">
 	<link href="{{ url_for('static', filename='css/font-awesome.min.css') }}" rel="stylesheet">
-	<link href="{{ url_for('static', filename='css/sensitive-image.css') }}" rel="stylesheet">
+	<link href="{{ url_for('static', filename='css/image-visibility.css') }}" rel="stylesheet">
 	<link href="{{ url_for('static', filename='css/dataTables.bootstrap.min.css') }}" rel="stylesheet">
 
   <!-- JS -->
@@ -24,22 +24,6 @@
     <script src="{{ url_for('static', filename='js/helper.js') }}"></script>
 
     <style>
-        .chat-message-left,
-        .chat-message-right {
-            display: flex;
-            flex-shrink: 0;
-        }
-        .chat-message-right {
-            flex-direction: row-reverse;
-            margin-left: auto
-        }
-        .divider:after,
-        .divider:before {
-            content: "";
-            flex: 1;
-            height: 2px;
-            background: #eee;
-        }
         .object_image {
             max-width: 50%;
         }
