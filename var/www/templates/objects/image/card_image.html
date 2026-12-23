@@ -1,4 +1,5 @@
 {% from 'tags/chip.html' import tag_collection, edit_tag_badge %}
+{% from 'objects/image/preview.html' import image_preview %}
 <link href="{{ url_for('static', filename='css/tags.css') }}" rel="stylesheet" type="text/css" />
 <script src="{{ url_for('static', filename='js/tags.js') }}"></script>
 
@@ -73,7 +74,9 @@
                                 {% with ollama_description=dict_object['metadata']['description'], ollama_descriptions=dict_object['metadata'].get('descriptions', {}), image_gid=dict_object['gid'] %}
                                     {% include 'block_img_ollama.html' %}
                                 {% endwith %}
-								<img class="object_image mb-1" src="{{ url_for('objects_image.image', filename=meta['id'])}}">
+                                {% call image_preview(meta) %}
+                                    <img class="object_image mb-1" src="{{ url_for('objects_image.image', filename=meta['id']) }}">
+                                {% endcall %}
                             </div>
                         </div>
                     </div>

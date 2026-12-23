@@ -1,4 +1,5 @@
 {% from 'tags/chip.html' import tag_collection %}
+{% from 'objects/image/preview.html' import image_overlay %}
 {% from 'forums_explorer/forum_macros.html' import author_name, author_avatar %}
 
 {% macro chat_message_time(message, show_date=false, show_seconds=false) -%}
@@ -87,7 +88,7 @@
       <button class="chat-button ml-auto" type="button" data-chat-reveal aria-pressed="false">Reveal this image</button>
     </div>
     <div class="chat-full-image" tabindex="0" role="region" aria-label="Full-size image">
-      <img class="object_image" alt="">
+      {{ image_overlay(gallery=true) }}
     </div>
     <div class="chat-image-viewer-details"></div>
   {% endcall %}

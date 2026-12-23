@@ -1,0 +1,285 @@
+.sensitive-image {
+    position: relative;
+    width: fit-content;
+    max-width: 100%;
+    margin-inline: auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    place-items: center;
+    overflow: hidden;
+    background: #e9eff6;
+}
+
+.sensitive-image > * {
+    grid-area: 1 / 1;
+    max-width: 100%;
+}
+
+.sensitive-image .object_image {
+    clip-path: inset(0);
+}
+
+.sensitive-image-tags {
+    max-width: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    pointer-events: auto;
+    text-align: center;
+    font-size: .8rem;
+}
+
+.sensitive-image-tags .ail-tag-collection-inline {
+    justify-content: center;
+}
+
+.sensitive-image-reasons {
+    display: flex;
+    justify-content: center;
+    gap: .25rem;
+}
+
+.sensitive-image-reasons > i {
+    color: #946612;
+    font-size: .9rem;
+    line-height: 2rem;
+}
+
+.sensitive-image-reasons .ail-tag-collection-inline {
+    min-width: 0;
+    justify-content: flex-start;
+}
+
+.sensitive-image-tags .ail-tag-collection-inline .ail-tag-chip {
+    max-width: 100%;
+    flex-wrap: wrap;
+    row-gap: 0;
+}
+
+.sensitive-image-tags :is(.ail-tag-path, .ail-tag-value) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+/* Let the hidden image size the placeholder without painting it or exposing its link. */
+.sensitive-image:not(:is(.chat-reveal-image, :has(input:checked))) > :not(.sensitive-image-overlay) {
+    visibility: hidden;
+}
+
+.sensitive-image.chat-full-image:not(.chat-reveal-image) {
+    overflow: clip;
+}
+
+.sensitive-image-overlay:not([hidden]) {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    container: image-overlay / size;
+    pointer-events: none;
+    z-index: 1;
+}
+
+.sensitive-image-warning {
+    grid-area: 1 / 1;
+    place-self: stretch;
+    z-index: 1;
+    pointer-events: none;
+}
+
+.capture-preview .sensitive-image-warning:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: .55rem;
+    padding: clamp(1.25rem, 5vw, 3.5rem) 1rem 1rem;
+    background: rgb(245 243 239 / 54%);
+    color: #6b542e;
+    font-size: clamp(1.15rem, 2.2vw, 1.5rem);
+    font-weight: 650;
+}
+
+.capture-preview .sensitive-image-warning svg {
+    width: var(--warning-icon-width, clamp(100px, 13vw, 150px));
+    height: auto;
+}
+
+.domain-card-results .no-screenshot.sensitive {
+    aspect-ratio: 16 / 9;
+}
+
+/* Use the same opaque placeholder as the screenshot cards on Show Domain. */
+.domain-card-results .no-screenshot.sensitive,
+.sensitive-image .sensitive-image-warning {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    background: #f5f3ef;
+    color: #8a714e;
+    font: 500 14px/1.5 var(--font-family-sans-serif);
+}
+
+/* Scale the warning against the shorter side of the image frame. */
+.sensitive-image .sensitive-image-warning {
+    --warning-icon-width: clamp(2.5rem, 25cqmin, 7.5rem);
+    --warning-icon-height: auto;
+    position: relative;
+    color: #a34d41;
+    font-size: clamp(.875rem, 8cqmin, 2rem);
+}
+
+.sensitive-image .sensitive-image-warning svg {
+    fill: currentColor;
+}
+
+.domain-card-results .sensitive svg,
+.sensitive-image .sensitive-image-warning svg {
+    width: var(--warning-icon-width, 56px);
+    height: var(--warning-icon-height, 43px);
+}
+
+.sensitive-image-warning input:checked ~ .sensitive-image-reveal,
+.sensitive-image-warning input:not(:checked) ~ .sensitive-image-hide,
+.sensitive-image-warning:has(input:checked) .sensitive-image-tags,
+.chat-reveal-image .sensitive-image-tags,
+.chat-full-image:not(.chat-reveal-image) [data-chat-hide] {
+    display: none;
+}
+
+.sensitive-image-warning label,
+.sensitive-image-warning [data-chat-hide] {
+    display: inline-flex;
+    align-items: center;
+    gap: .4rem;
+    margin: 0;
+    padding: .3rem .55rem;
+    border: 1px solid #d5c6ae;
+    border-radius: 6px;
+    background: #f5f3ef;
+    color: #6b542e;
+    font-size: .92rem;
+    pointer-events: auto;
+    cursor: pointer;
+}
+
+.sensitive-image:has(input:checked) .sensitive-image-warning,
+.chat-reveal-image .sensitive-image-warning,
+.capture-preview:not([data-screenshot-visibility="0"]) .sensitive-image-warning {
+    --warning-icon-width: 32px;
+    --warning-icon-height: auto;
+    place-self: start end;
+    margin: .5rem;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: .4rem;
+    padding: .3rem .55rem;
+    border: 1px solid #d5c6ae;
+    border-radius: 6px;
+    background: #f5f3ef;
+    font-weight: 650;
+    font-size: .92rem;
+}
+
+.sensitive-image-warning label:has(input:checked),
+.sensitive-image-warning [data-chat-hide] {
+    padding: 0;
+    border: 0;
+    font-weight: inherit;
+}
+
+/* Extend only the Hide control over the entire corner badge. */
+.sensitive-image-warning label:has(input:checked)::before,
+.sensitive-image-warning [data-chat-hide]::before {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    z-index: -1;
+}
+
+/* Keep Reveal in view while long lists of image tags scroll below it. */
+.sensitive-image:not(.chat-reveal-image, :has(input:checked)) .sensitive-image-warning:has(.sensitive-image-tags) {
+    min-width: 0;
+    min-height: 0;
+    padding: min(.4rem, 3cqmin);
+    gap: clamp(3px, 18cqh - 29px, 12px);
+}
+
+.sensitive-image-warning:has(.sensitive-image-tags) > svg {
+    flex-shrink: 0;
+}
+
+/* Center the icon and text together when Reveal fits below them. */
+@container image-overlay (width >= 7rem) and (height >= 11rem) {
+    .sensitive-image-warning:has(input:not(:checked)):not(:has(.sensitive-image-tags)) {
+        display: grid;
+        grid-template-rows: 1fr auto auto 1fr;
+        place-items: start center;
+    }
+
+    .sensitive-image-warning:has(input:not(:checked)):not(:has(.sensitive-image-tags))::before {
+        content: "";
+    }
+}
+
+/* Keep the controls reachable on thumbnails and thin banners. */
+@container image-overlay (width < 17rem) or (height < 3.5rem) {
+    .sensitive-image:has(input:checked) .sensitive-image-warning,
+    .chat-reveal-image .sensitive-image-warning {
+        margin: 0;
+        padding: 0 min(.45rem, 3cqw);
+        min-height: min(2rem, 100%);
+    }
+
+    .sensitive-image-warning:has(input:checked) > :is(svg, span),
+    .chat-reveal-image .sensitive-image-warning > :is(svg, span) {
+        display: none;
+    }
+}
+
+@container image-overlay (width < 7rem) or (height < 9.5rem) {
+    .sensitive-image-warning:has(label, .sensitive-image-tags) > svg {
+        display: none;
+    }
+}
+
+@container image-overlay (width < 7rem) or (height < 4.5rem) {
+    .sensitive-image-warning > span {
+        display: none;
+    }
+
+    .sensitive-image-warning label {
+        padding: 0;
+    }
+}
+
+/* Show the reason before its taxonomy path when a tag needs multiple lines. */
+@container image-overlay (width < 12rem) or (height < 7rem) {
+    .sensitive-image-tags .ail-tag-collection-inline .ail-tag-chip {
+        justify-content: center;
+        padding: 1px 4px;
+    }
+
+    .sensitive-image-tags .ail-tag-value {
+        order: -1;
+    }
+}
+
+@container image-overlay (height < 4rem) {
+    .sensitive-image-warning:has(.sensitive-image-tags):not(:has(input:checked)) {
+        overflow-y: auto;
+        justify-content: safe center;
+        pointer-events: auto;
+    }
+
+    .sensitive-image-tags {
+        flex-shrink: 0;
+    }
+}
+
+@container image-overlay (width < 5rem) or (height < 1.75rem) {
+    .sensitive-image-warning label {
+        font-size: 0;
+        gap: 0;
+    }
+}

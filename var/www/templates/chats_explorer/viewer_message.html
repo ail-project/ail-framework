@@ -1,6 +1,7 @@
 {% from 'forums_explorer/forum_macros.html' import author_name, author_link, post_reaction_label, forum_translation_icon %}
 {% from 'chats_explorer/viewer_parts.html' import chat_author_avatar, chat_message_time, file_links, image_codes, viewer_dialog %}
 {% from 'tags/chip.html' import tag_collection %}
+{% from 'objects/image/preview.html' import image_preview %}
 {% set user = message.get('user-account') or {} %}
 {% set known_author = user.get('subtype') and user.get('id') and user['id'] != 'UNKNOWN' %}
 {% set reply = message.get('reply_to') %}
@@ -82,11 +83,13 @@
         {% for image in message['images'] %}
           {% set photo_label = 'Image ' ~ loop.index ~ ' of ' ~ loop.length %}
           <figure class="post-attachment" data-chat-attachment>
-            <div class="chat-image-frame">
-              <a href="{{ url_for('correlation.show_correlation', type='image', id=image['id']) }}" target="_blank" rel="noopener" title="Open image correlation">
-                <img class="object_image forum-post-image" src="{{ url_for('objects_image.image', filename=image['id']) }}" loading="lazy" alt="{{ photo_label }}">
-              </a>
-            </div>
+            {% call image_preview(image) %}
+              <div class="chat-image-frame">
+                <a href="{{ url_for('correlation.show_correlation', type='image', id=image['id']) }}" target="_blank" rel="noopener" title="Open image correlation">
+                  <img class="object_image forum-post-image" src="{{ url_for('objects_image.image', filename=image['id']) }}" loading="lazy" alt="{{ photo_label }}">
+                </a>
+              </div>
+            {% endcall %}
             <figcaption>
               <span><i class="far fa-image" aria-hidden="true"></i>{{ photo_label }}</span>
               <div class="image-actions">

@@ -127,24 +127,6 @@
     filter:blur(var(--object-image-blur,5px));
 }
 
-.domain-card-results .no-screenshot.sensitive {
-    display:flex;
-    flex-direction:column;
-    gap:12px;
-    align-items:center;
-    justify-content:center;
-    aspect-ratio:16/9;
-    background:#f5f3ef;
-    color:#8a714e;
-    font-size:14px;
-    font-weight:500;
-}
-
-.domain-card-results .sensitive svg {
-    width:56px;
-    height:43px;
-}
-
 .domain-card-results .card-body {
     display:flex;
     flex:1;

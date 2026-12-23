@@ -1,4 +1,5 @@
 {% from 'tags/chip.html' import tag_collection %}
+{% from 'objects/image/preview.html' import image_preview %}
 {% from 'forums_explorer/forum_macros.html' import author_name, author_link, author_avatar, post_reaction_label, forum_translation_icon %}
 {% set user = post.get('user-account') or {} %}
 {% set display_name = author_name(user)|trim %}
@@ -29,7 +30,11 @@
         <div class="post-images">
           {% for image in post['images'] %}
             <figure class="post-attachment">
-              <a href="{{ url_for('correlation.show_correlation', type='image', id=image['id']) }}" target="_blank" rel="noopener" title="Open image correlation"><img class="object_image forum-post-image" src="{{ url_for('objects_image.image', filename=image['id']) }}" loading="lazy" alt="Post image {{ loop.index }}"></a>
+              {% call image_preview(image) %}
+                <a href="{{ url_for('correlation.show_correlation', type='image', id=image['id']) }}" target="_blank" rel="noopener" title="Open image correlation">
+                  <img class="object_image forum-post-image" src="{{ url_for('objects_image.image', filename=image['id']) }}" loading="lazy" alt="Post image {{ loop.index }}">
+                </a>
+              {% endcall %}
               <figcaption>
                 <span><i class="far fa-image" aria-hidden="true"></i>Image {{ loop.index }}</span>
                 <div class="image-actions">

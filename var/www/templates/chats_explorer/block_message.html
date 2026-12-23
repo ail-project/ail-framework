@@ -1,4 +1,5 @@
 {% from 'tags/chip.html' import tag_collection %}
+{% from 'objects/image/preview.html' import image_preview %}
 <style>
     .chat-message-left,
     .chat-message-right {
@@ -116,7 +117,9 @@
             {% for message_image in message['images'] %}
                 <div class="d-flex align-items-start mb-1">
                     <div style="min-width: 0">
-                        <img class="{% if force_full_image%}object_full_image{% else %}object_image{% endif %}" src="{{ url_for('objects_image.image', filename=message_image['id'])}}" style="max-width: 100%" loading="lazy">
+                        {% call image_preview(message_image) %}
+                            <img class="{% if force_full_image and message_image.get('tags_safe') %}object_full_image{% else %}object_image{% endif %}" src="{{ url_for('objects_image.image', filename=message_image['id']) }}" style="max-width: 100%" loading="lazy">
+                        {% endcall %}
                     </div>
                     {% if message_image['ocr'] or ollama_enabled %}
                         <div class="d-flex flex-column align-items-start flex-shrink-0 ml-2">

@@ -8,7 +8,7 @@
                 </button>
             </div>
             <div class="col-md-6 text-center pl-0 pt-1">
-                <input type="range" min="0" max="15" step="0.1" value="10" id="blur-slider" oninput="blur_images();">
+                <input type="range" min="0" max="15" step="0.1" value="10" id="blur-slider" aria-label="Image visibility" aria-valuetext="5 pixel blur" oninput="blur_images();">
                 <div class="text-center text-danger" id="unblur_unsafe_warning" style="display: none"><i class="fa-solid fa-warning fa-2x"></i><b> Unsafe Content</b></div>
             </div>
             <div class="col-md-3 text-center">
@@ -25,8 +25,8 @@
 <script>
     const blur_slider = $('#blur-slider');
     function blur_images(){
-        let blurValue = Number(blur_slider.val());
-        blurValue = 15 - blurValue;
+        const blurValue = 15 - Number(blur_slider.val());
+        blur_slider.attr('aria-valuetext', blurValue === 0 ? 'Images revealed' : blurValue + ' pixel blur');
         document.documentElement.style.setProperty('--object-image-blur', blurValue + 'px');
     }
     function blur_unsafe(){

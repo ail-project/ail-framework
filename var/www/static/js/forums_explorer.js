@@ -89,7 +89,7 @@ function setupForumImageVisibility(page) {
         page.style.setProperty('--object-image-blur', blur + 'px');
         sliders.forEach(slider => {
             slider.value = visibility;
-            slider.setAttribute('aria-valuetext', blur === 0 ? 'Images revealed' : blur === 15 ? 'Images hidden' : blur + ' pixel blur');
+            slider.setAttribute('aria-valuetext', blur === 0 ? 'Images revealed' : blur + ' pixel blur');
         });
         buttons.forEach(button => {
             button.setAttribute('aria-pressed', String(Number(button.dataset.imageVisibility) === visibility));

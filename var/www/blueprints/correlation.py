@@ -233,11 +233,11 @@ def show_correlation():
                 dict_object["metadata"]['type_id'] = subtype
             else:
                 dict_object["subtype"] = ''
-            card_options = {'similarity'} if obj_type == 'image' else None
+            card_options = {'similarity', 'tags_safe'} if obj_type == 'image' else None
             dict_object["metadata_card"] = ail_objects.get_object_card_meta(
                 obj_type, subtype, obj_id, related_btc=related_btc, options=card_options
             )
-            dict_object["metadata_card"]['tags_safe'] = True
+            dict_object["metadata_card"].setdefault('tags_safe', True)
             dict_object['object_link'] = ail_objects.get_object_link(obj_type, subtype, obj_id, flask_context=True)
             dict_object['has_dedicated_view'] = urlsplit(dict_object['object_link']).path != url_for('correlation.show_correlation')
             dict_object['default_filter'] = sorted(ail_objects.get_default_correlation_objects())
@@ -515,9 +515,9 @@ def show_relationship():
                 dict_object["metadata"]['type_id'] = subtype
             else:
                 dict_object["subtype"] = ''
-            card_options = {'similarity'} if obj_type == 'image' else None
+            card_options = {'similarity', 'tags_safe'} if obj_type == 'image' else None
             dict_object["metadata_card"] = ail_objects.get_object_card_meta(obj_type, subtype, obj_id, related_btc=bool(request.args.get('related_btc', False)), options=card_options)
-            dict_object["metadata_card"]['tags_safe'] = True
+            dict_object["metadata_card"].setdefault('tags_safe', True)
             dict_object['object_link'] = ail_objects.get_object_link(obj_type, subtype, obj_id, flask_context=True)
             dict_object['has_dedicated_view'] = urlsplit(dict_object['object_link']).path not in {url_for('correlation.show_correlation'), url_for('correlation.show_relationship')}
             dict_object['default_filter'] = sorted(relationship_object_types)
