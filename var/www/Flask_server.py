@@ -62,6 +62,7 @@ from blueprints.objects_ocr import objects_ocr
 from blueprints.objects_favicon import objects_favicon
 from blueprints.objects_pdf import objects_pdf
 from blueprints.api_rest import api_rest
+from blueprints.mcp_b import mcp_b, mcp_wellknown
 
 
 Flask_dir = os.environ['AIL_FLASK']
@@ -114,7 +115,9 @@ ssl_context = None
 self_signed_certfile = os.path.join(Flask_dir, 'server.crt')
 self_signed_keyfile = os.path.join(Flask_dir, 'server.key')
 
-if os.path.exists(self_signed_certfile) and os.path.exists(self_signed_keyfile):
+flask_tls = config_loader.get_config_boolean("Flask", "tls") if config_loader.has_option("Flask", "tls") else True
+
+if flask_tls and os.path.exists(self_signed_certfile) and os.path.exists(self_signed_keyfile):
     ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ssl_context.load_cert_chain(certfile=self_signed_certfile, keyfile=self_signed_keyfile)
     ssl_context.suppress_ragged_eofs = True
@@ -154,6 +157,8 @@ app.register_blueprint(objects_favicon, url_prefix=baseUrl)
 app.register_blueprint(objects_pdf, url_prefix=baseUrl)
 app.register_blueprint(search_b, url_prefix=baseUrl)
 app.register_blueprint(api_rest, url_prefix=baseUrl)
+app.register_blueprint(mcp_b, url_prefix=baseUrl)
+app.register_blueprint(mcp_wellknown)
 
 # =========       =========#
 

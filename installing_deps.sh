@@ -6,41 +6,46 @@ set -e
 ## bash debug mode toggle below
 #set -x
 
-sudo apt-get update
+# AIL_SKIP_PACKAGES=1: the system packages are already installed (used by other_installers/centos_installing_deps.sh)
+if [ "${AIL_SKIP_PACKAGES}" != "1" ]; then
 
-sudo apt-get install python3-pip virtualenv python3-dev python3-tk libfreetype6-dev \
-    screen g++ unzip libsnappy-dev cmake -qq
+    sudo apt-get update
 
-sudo apt-get install automake libtool make gcc pkg-config -qq
+    sudo apt-get install python3-pip virtualenv python3-dev python3-tk libfreetype6-dev \
+        screen g++ unzip libsnappy-dev cmake -qq
 
-#Needed for downloading jemalloc
-sudo apt-get install wget -qq
+    sudo apt-get install automake libtool make gcc pkg-config -qq
 
-#Needed for bloom filters
-sudo apt-get install libssl-dev libfreetype6-dev python3-numpy -qq
+    #Needed for downloading jemalloc
+    sudo apt-get install wget -qq
 
-# pycld3
-sudo apt-get install protobuf-compiler libprotobuf-dev -qq
+    #Needed for bloom filters
+    sudo apt-get install libssl-dev libfreetype6-dev python3-numpy -qq
 
-# qrcode
-sudo apt-get install python3-opencv -y
-sudo apt-get install libzbar0 -y
+    # pycld3
+    sudo apt-get install protobuf-compiler libprotobuf-dev -qq
 
-# DNS deps
-sudo apt-get install libadns1 libadns1-dev -qq
+    # qrcode
+    sudo apt-get install python3-opencv -y
+    sudo apt-get install libzbar0 libgl1 libglib2.0-0 -y
 
-#Needed for redis-lvlDB
-sudo apt-get install libev-dev libgmp-dev -qq # TODO NEED REVIEW
+    # DNS deps
+    sudo apt-get install libadns1 libadns1-dev -qq
 
-#Need for generate-data-flow graph
-sudo apt-get install graphviz -qq
+    #Needed for redis-lvlDB
+    sudo apt-get install libev-dev libgmp-dev -qq # TODO NEED REVIEW
 
-# ssdeep
-sudo apt-get install libfuzzy-dev -qq
-sudo apt-get install build-essential libffi-dev autoconf -qq
+    #Need for generate-data-flow graph
+    sudo apt-get install graphviz -qq
 
-# sflock, gz requirement
-sudo apt-get install p7zip-full -qq # TODO REMOVE ME
+    # ssdeep
+    sudo apt-get install libfuzzy-dev -qq
+    sudo apt-get install build-essential libffi-dev autoconf -qq
+
+    # sflock, gz requirement
+    sudo apt-get install p7zip-full -qq # TODO REMOVE ME
+
+fi
 
 # SUBMODULES #
 git submodule update --init --recursive
@@ -81,7 +86,7 @@ pushd yara_temp/yara-${YARA_VERSION}
 ./configure
 make
 sudo make install
-make check
+make check || echo "Warning: the YARA self-tests failed (known with OpenSSL 3), continuing"
 popd
 rm -rf yara_temp
 
@@ -167,3 +172,17 @@ popd
 bash ${AIL_BIN}/LAUNCH.sh -k &
 wait
 echo ""
+
+#### OPTIONAL DEPLOYMENT (MCP public URL, TLS reverse proxy, boot service) ####
+# AIL_PUBLIC_URL=https://ail.example.com         public URL used by the MCP clients (OAuth issuer)
+# AIL_INSTALL_PROXY_DOMAIN=ail.example.com       install Caddy (HTTPS) in front of AIL, implies AIL_PUBLIC_URL
+# AIL_INSTALL_PROXY_OPTIONS="--internal-tls"     extra options of other_installers/proxy/install-proxy.sh
+# AIL_INSTALL_SERVICE=1                          install and start the ail.service systemd unit
+if [ -n "${AIL_INSTALL_PROXY_DOMAIN}" ]; then
+    bash ${AIL_HOME}/other_installers/proxy/install-proxy.sh --domain "${AIL_INSTALL_PROXY_DOMAIN}" --no-restart ${AIL_INSTALL_PROXY_OPTIONS}
+elif [ -n "${AIL_PUBLIC_URL}" ]; then
+    python3 ${AIL_BIN}/MCP_Setup.py configure
+fi
+if [ "${AIL_INSTALL_SERVICE}" = "1" ]; then
+    bash ${AIL_HOME}/other_installers/systemd/install-service.sh
+fi

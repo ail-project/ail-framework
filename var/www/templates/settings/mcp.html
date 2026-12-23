@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>MCP - AIL Settings</title>
+    <link rel="icon" href="{{ url_for('static', filename='image/ail-icon.png') }}">
+    <link href="{{ url_for('static', filename='css/bootstrap4.min.css') }}" rel="stylesheet">
+    <link href="{{ url_for('static', filename='css/font-awesome.min.css') }}" rel="stylesheet">
+    <script src="{{ url_for('static', filename='js/jquery.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/bootstrap4.min.js') }}"></script>
+    <style>
+        .mcp-url {
+            word-break: break-all;
+        }
+        .mcp-snippet {
+            background: #f8f9fa;
+            border: 1px solid #dee2e6;
+            border-radius: 0.25rem;
+            padding: 0.75rem;
+            font-size: 0.85rem;
+            white-space: pre-wrap;
+            word-break: break-all;
+        }
+    </style>
+</head>
+<body>
+    {% include 'nav_bar.html' %}
+    {% macro toggle(name, label, description, value) %}
+        <form method="post" action="{{ url_for('settings_b.settings_mcp_setting') }}" class="d-flex justify-content-between align-items-center py-2 border-bottom">
+            <div>
+                <div class="font-weight-bold">{{ label }}</div>
+                <div class="small text-muted">{{ description }}</div>
+            </div>
+            <input type="hidden" name="name" value="{{ name }}">
+            <input type="hidden" name="enabled" value="{{ 'false' if value else 'true' }}">
+            <button type="submit" class="btn btn-sm btn-{{ 'success' if value else 'outline-secondary' }}">
+                <i class="fas fa-{{ 'toggle-on' if value else 'toggle-off' }} mr-1" aria-hidden="true"></i>{{ 'Enabled' if value else 'Disabled' }}
+            </button>
+        </form>
+    {% endmacro %}
+
+    <div class="container-fluid">
+        <div class="row">
+            {% include 'settings/menu_sidebar.html' %}
+            <main class="col-12 col-lg-10 py-3" id="core_content">
+                <div class="d-flex justify-content-between align-items-center flex-wrap mb-3">
+                    <div>
+                        <h2 class="mb-1"><i class="fas fa-robot text-primary mr-2" aria-hidden="true"></i>MCP (Model Context Protocol)</h2>
+                        <div class="text-muted small">Connect AI agents to AIL with OAuth 2.1 authorization</div>
+                    </div>
+                    <span class="badge badge-{{ 'success' if settings.enabled else 'secondary' }} p-2">{{ 'Enabled' if settings.enabled else 'Disabled' }}</span>
+                </div>
+
+                {% for category, message in get_flashed_messages(with_categories=true, category_filter=['mcp-info', 'mcp-warning']) %}
+                    <div class="alert alert-{{ category|replace('mcp-', '') }}" role="alert">{{ message }}</div>
+                {% endfor %}
+
+                {% if not public_url.startswith('https://') %}
+                    <div class="alert alert-warning" role="alert">
+                        The public URL <code>{{ public_url }}</code> is not HTTPS. Remote MCP clients require HTTPS (a TLS reverse proxy).
+                        Set <code>public_url</code> in the <code>[MCP]</code> section of <code>configs/core.cfg</code> and restart Flask.
+                    </div>
+                {% endif %}
+
+                <div class="row">
+                    <div class="col-lg-6 mb-3">
+                        <div class="card shadow-sm h-100">
+                            <div class="card-header bg-white"><b>Settings</b></div>
+                            <div class="card-body py-2">
+                                {{ toggle('enabled', 'Enable MCP', 'Expose the MCP endpoint and the OAuth authorization server. When disabled, every MCP and OAuth endpoint returns 404 and existing tokens are rejected.', settings.enabled) }}
+                                {{ toggle('cimd_enabled', 'Client ID Metadata Documents', 'Allow clients identified by an HTTPS metadata document URL (recommended).', settings.cimd_enabled) }}
+                                {{ toggle('allow_pat', 'Access tokens (Bearer)', 'Allow users to create long-lived Bearer access tokens for clients without OAuth support (disabling rejects the existing tokens).', settings.allow_pat) }}
+                                {{ toggle('dcr_enabled', 'Dynamic Client Registration', 'Allow clients to self-register (RFC 7591). Deprecated, kept for compatibility.', settings.dcr_enabled) }}
+                                {{ toggle('allow_write', 'Allow scope ail:write', 'Agents may create and edit data.', settings.allow_write) }}
+                                {{ toggle('allow_delete', 'Allow scope ail:delete', 'Agents may delete data (destructive).', settings.allow_delete) }}
+                                {{ toggle('allow_admin', 'Allow scope ail:admin', 'Agents may administer users, organisations and system settings (destructive).', settings.allow_admin) }}
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-lg-6 mb-3">
+                        <div class="card shadow-sm h-100">
+                            <div class="card-header bg-white"><b>Information</b></div>
+                            <div class="card-body">
+                                <table class="table table-sm table-borderless mb-0">
+                                    <tr>
+                                        <th class="text-muted">MCP endpoint</th>
+                                        <td class="mcp-url"><code>{{ urls.resource }}</code></td>
+                                    </tr>
+                                    <tr>
+                                        <th class="text-muted">Issuer</th>
+                                        <td class="mcp-url"><code>{{ urls.issuer }}</code></td>
+                                    </tr>
+                                    <tr>
+                                        <th class="text-muted">Protected resource metadata</th>
+                                        <td class="mcp-url"><code>{{ urls.protected_resource_metadata }}</code></td>
+                                    </tr>
+                                    <tr>
+                                        <th class="text-muted">Authorization server metadata</th>
+                                        <td class="mcp-url"><code>{{ urls.authorization_server_metadata }}</code></td>
+                                    </tr>
+                                    <tr>
+                                        <th class="text-muted">Authorization / Token</th>
+                                        <td class="mcp-url"><code>{{ urls.authorization_endpoint }}</code><br><code>{{ urls.token_endpoint }}</code></td>
+                                    </tr>
+                                    <tr>
+                                        <th class="text-muted">Protocol versions</th>
+                                        <td>{% for version in versions %}<span class="badge badge-light border">{{ version }}</span> {% endfor %}</td>
+                                    </tr>
+                                    <tr>
+                                        <th class="text-muted">Granted scopes</th>
+                                        <td>{% for scope in allowed_scopes %}<span class="badge badge-{{ 'danger' if scope in ['ail:delete', 'ail:admin'] else 'primary' }}">{{ scope }}</span> {% endfor %}</td>
+                                    </tr>
+                                    <tr>
+                                        <th class="text-muted">Token lifetime</th>
+                                        <td>access {{ ttl.access_token_ttl }}s, refresh {{ ttl.refresh_token_ttl }}s, code {{ ttl.auth_code_ttl }}s</td>
+                                    </tr>
+                                    <tr>
+                                        <th class="text-muted">Allowed origins</th>
+                                        <td>{% if allowed_origins %}{% for origin in allowed_origins %}<code>{{ origin }}</code> {% endfor %}{% else %}<span class="text-muted">public URL only</span>{% endif %}</td>
+                                    </tr>
+                                    <tr>
+                                        <th class="text-muted">Clients / Grants</th>
+                                        <td>{{ clients|length }} registered, {{ grants|length }} active grants</td>
+                                    </tr>
+                                    <tr>
+                                        <th class="text-muted">Calls</th>
+                                        <td>
+                                            {{ stats.calls }} tool calls, {{ stats.errors }} errors
+                                            <form method="post" action="{{ url_for('settings_b.settings_mcp_reset_stats') }}" class="d-inline">
+                                                <button type="submit" class="btn btn-link btn-sm p-0 ml-2">reset</button>
+                                            </form>
+                                        </td>
+                                    </tr>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card shadow-sm mb-3">
+                    <div class="card-header bg-white"><b>Connect an agent</b></div>
+                    <div class="card-body">
+                        <p class="small text-muted">Add the MCP endpoint to your agent. It discovers the authorization server by itself and opens the AIL login and consent page. For a client without OAuth support, create an access token below and send it as <code>Authorization: Bearer &lt;token&gt;</code>.</p>
+                        <div class="mb-2 font-weight-bold small">Claude Code</div>
+                        <div class="mcp-snippet mb-3" id="snippet_claude">claude mcp add --transport http ail {{ urls.resource }}</div>
+                        <div class="mb-2 font-weight-bold small">Generic JSON configuration</div>
+                        <div class="mcp-snippet" id="snippet_json">{
+  "mcpServers": {
+    "ail": {
+      "type": "http",
+      "url": "{{ urls.resource }}"
+    }
+  }
+}</div>
+                    </div>
+                </div>
+
+                {% if settings.allow_pat and token_scopes %}
+                <div class="card shadow-sm mb-3">
+                    <div class="card-header bg-white"><b>New access token (Bearer)</b> <span class="small text-muted">for your own account; other users create theirs from their profile</span></div>
+                    <div class="card-body">
+                        <form method="post" action="{{ url_for('settings_b.settings_mcp_create_token') }}">
+                            <input type="hidden" name="next" value="admin">
+                            <div class="form-row">
+                                <div class="form-group col-md-5">
+                                    <label for="mcp_token_name">Name</label>
+                                    <input type="text" class="form-control" id="mcp_token_name" name="name" maxlength="100" placeholder="e.g. production agent" required>
+                                </div>
+                                <div class="form-group col-md-3">
+                                    <label for="mcp_token_days">Expires</label>
+                                    <select class="form-control" id="mcp_token_days" name="days">
+                                        {% for days in token_days %}
+                                            <option value="{{ days }}" {% if days == 30 %}selected{% endif %}>{% if days %}{{ days }} days{% else %}never{% endif %}</option>
+                                        {% endfor %}
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="mb-2">
+                                {% for scope in token_scopes %}
+                                    <div class="custom-control custom-checkbox custom-control-inline">
+                                        <input type="checkbox" class="custom-control-input" id="mcp_scope_{{ loop.index }}" name="scope" value="{{ scope.name }}" {% if scope.name == 'ail:read' %}checked{% endif %}>
+                                        <label class="custom-control-label" for="mcp_scope_{{ loop.index }}"><code>{{ scope.name }}</code>{% if scope.destructive %} <span class="badge badge-danger">destructive</span>{% endif %}</label>
+                                    </div>
+                                {% endfor %}
+                            </div>
+                            <button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-key mr-1" aria-hidden="true"></i>Create token</button>
+                        </form>
+                    </div>
+                </div>
+                {% endif %}
+
+                <div class="card shadow-sm mb-3">
+                    <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                        <b>Active grants and access tokens</b>
+                        {% if grants %}
+                            <form method="post" action="{{ url_for('settings_b.settings_mcp_revoke_all_grants') }}" onsubmit="return confirm('Revoke all MCP grants?');">
+                                <button type="submit" class="btn btn-sm btn-outline-danger"><i class="fas fa-ban mr-1" aria-hidden="true"></i>Revoke all</button>
+                            </form>
+                        {% endif %}
+                    </div>
+                    <div class="card-body p-0">
+                        <table class="table table-sm table-hover mb-0">
+                            <thead>
+                                <tr>
+                                    <th>User</th>
+                                    <th>Client / token name</th>
+                                    <th>Type</th>
+                                    <th>Scopes</th>
+                                    <th>Created</th>
+                                    <th>Last used</th>
+                                    <th>Expires</th>
+                                    <th></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for grant in grants %}
+                                    <tr>
+                                        <td>{{ grant.user_id }}</td>
+                                        <td>{{ grant.client_name }}</td>
+                                        <td>{% if grant.type == 'pat' %}<span class="badge badge-info">access token</span>{% else %}<span class="badge badge-light border">OAuth</span>{% endif %}</td>
+                                        <td>{% for scope in grant.scopes %}<span class="badge badge-{{ 'danger' if scope in ['ail:delete', 'ail:admin'] else 'secondary' }}">{{ scope }}</span> {% endfor %}</td>
+                                        <td>{{ grant.created_at | mcp_datetime }}</td>
+                                        <td>{{ grant.last_used | mcp_datetime }}</td>
+                                        <td>{% if grant.type == 'pat' %}{% if grant.expires_at %}{{ grant.expires_at | mcp_datetime }}{% else %}never{% endif %}{% else %}-{% endif %}</td>
+                                        <td class="text-right">
+                                            <form method="post" action="{{ url_for('settings_b.settings_mcp_revoke_grant') }}">
+                                                <input type="hidden" name="grant_id" value="{{ grant.grant_id }}">
+                                                <button type="submit" class="btn btn-sm btn-outline-danger">Revoke</button>
+                                            </form>
+                                        </td>
+                                    </tr>
+                                {% else %}
+                                    <tr><td colspan="8" class="text-center text-muted py-3">No active grant</td></tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="card shadow-sm mb-3">
+                    <div class="card-header bg-white"><b>Registered clients</b> <span class="small text-muted">(Dynamic Client Registration; metadata document clients are not stored)</span></div>
+                    <div class="card-body p-0">
+                        <table class="table table-sm table-hover mb-0">
+                            <thead>
+                                <tr>
+                                    <th>Name</th>
+                                    <th>Client ID</th>
+                                    <th>Redirect URIs</th>
+                                    <th>Created</th>
+                                    <th>Grants</th>
+                                    <th></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for client in clients %}
+                                    <tr>
+                                        <td>{{ client.client_name }}</td>
+                                        <td><code>{{ client.client_id }}</code></td>
+                                        <td class="mcp-url small">{% for uri in client.redirect_uris %}{{ uri }}<br>{% endfor %}</td>
+                                        <td>{{ client.created_at | mcp_datetime }}</td>
+                                        <td>{{ client.nb_grants }}</td>
+                                        <td class="text-right">
+                                            <form method="post" action="{{ url_for('settings_b.settings_mcp_delete_client') }}" onsubmit="return confirm('Delete this client and revoke its grants?');">
+                                                <input type="hidden" name="client_id" value="{{ client.client_id }}">
+                                                <button type="submit" class="btn btn-sm btn-outline-danger">Delete</button>
+                                            </form>
+                                        </td>
+                                    </tr>
+                                {% else %}
+                                    <tr><td colspan="6" class="text-center text-muted py-3">No registered client</td></tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="card shadow-sm mb-3">
+                    <div class="card-header bg-white d-flex justify-content-between align-items-center">
+                        <b>Tools ({{ tools|length }})</b>
+                        <div>
+                            {% for scope, nb in tools_by_scope.items() %}
+                                <span class="badge badge-{{ 'danger' if scope in ['ail:delete', 'ail:admin'] else 'secondary' }}">{{ scope }}: {{ nb }}</span>
+                            {% endfor %}
+                            <button class="btn btn-sm btn-outline-primary ml-2" type="button" data-toggle="collapse" data-target="#mcp_tools_list">Show / hide</button>
+                        </div>
+                    </div>
+                    <div class="collapse" id="mcp_tools_list">
+                        <div class="card-body p-0">
+                            <table class="table table-sm mb-0">
+                                <thead>
+                                    <tr>
+                                        <th>Tool</th>
+                                        <th>Scope</th>
+                                        <th>Mode</th>
+                                        <th>Description</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for tool in tools %}
+                                        <tr>
+                                            <td><code>{{ tool.name }}</code></td>
+                                            <td><span class="badge badge-{{ 'danger' if tool.scope in ['ail:delete', 'ail:admin'] else 'secondary' }}">{{ tool.scope }}</span></td>
+                                            <td>{% if tool.read_only %}read-only{% elif tool.destructive %}<span class="text-danger">destructive</span>{% else %}write{% endif %}</td>
+                                            <td class="small">{{ tool.description }}</td>
+                                        </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </main>
+        </div>
+    </div>
+
+    <script>
+        $(document).ready(function () {
+            $('#page-options').addClass('active');
+            $('#nav_mcp').addClass('active');
+            $('#nav_settings').removeClass('text-muted');
+        });
+
+        function toggle_sidebar() {
+            const hidden = $('#nav_menu').is(':visible');
+            $('#nav_menu').toggle(!hidden);
+            $('#side_menu').toggleClass('border-right col-lg-2', !hidden);
+            $('#core_content').toggleClass('col-lg-10', !hidden);
+        }
+    </script>
+</body>
+</html>
