@@ -6,7 +6,7 @@ import re
 import sys
 
 from flask import url_for
-from hashlib import sha256
+from hashlib import blake2b, sha256
 
 from pymisp import MISPObject
 
@@ -25,6 +25,7 @@ config_loader = None
 digits58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
 digits58_ripple = 'rpshnaf39wBUDNEGHJKLM4PQRST7VWXYZ2bcdeCg65jkm8oFqi1tuvAxyz'
 digits32 = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l'
+digits32_nano = '13456789abcdefghijkmnopqrstuwxyz'
 
 
 def decode_bech32(address):
@@ -80,6 +81,23 @@ def check_base58_ripple_address(bc):
         return False
 
 
+def check_nano_address(address):
+    # nano_ (or legacy xrb_) + 60 base32 chars: 4 zero bits, 256-bit public key, 40-bit checksum.
+    # The checksum is the 5-byte blake2b digest of the key, in reverse byte order.
+    # https://docs.nano.org/integration-guides/the-basics/#account-public-address
+    body = address.split('_', 1)[-1]
+    if len(body) != 60 or any(c not in digits32_nano for c in body):
+        return False
+    n = 0
+    for char in body:
+        n = n * 32 + digits32_nano.index(char)
+    if n >> 296:
+        return False
+    public_key = (n >> 40).to_bytes(32, 'big')
+    checksum = (n & (2 ** 40 - 1)).to_bytes(5, 'big')
+    return blake2b(public_key, digest_size=5).digest()[::-1] == checksum
+
+
 class CryptoCurrency(AbstractSubtypeObject):
     """
     AIL CryptoCurrency Object. (strings)
@@ -108,6 +126,8 @@ class CryptoCurrency(AbstractSubtypeObject):
             return check_base58_address(self.id)
         elif self.subtype == 'ripple':
             return check_base58_ripple_address(self.id)
+        elif self.subtype == 'nano':
+            return check_nano_address(self.id)
         else:
             return True
 
@@ -130,6 +150,8 @@ class CryptoCurrency(AbstractSubtypeObject):
             return 'XRP'
         elif self.subtype == 'tron':
             return 'TRX'
+        elif self.subtype == 'nano':
+            return 'XNO'
         return None
 
     def get_link(self, flask_context=False):
