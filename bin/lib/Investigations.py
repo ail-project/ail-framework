@@ -22,6 +22,7 @@ sys.path.append(os.environ['AIL_BIN'])
 ##################################
 # Import Project packages
 ##################################
+from lib import ail_audit as audit
 from lib import ail_core
 from lib import ail_orgs
 from lib import ConfigLoader
@@ -169,6 +170,13 @@ class Investigation(object):
     # def get_misp_events(self):
     #     return r_tracking.smembers(f'investigations:misp:{self.uuid}')
 
+    def get_audit_state(self):
+        return {'name': self.get_name(), 'description': self.get_description() or '', 'date': self.get_date(),
+                'level': self.get_level(), 'analysis': self.get_analysis(), 'tags': self.get_tags()}
+
+    def get_audit_object_state(self, gid):
+        return {'linked': r_tracking.sismember(f'investigations:objs:{self.uuid}', gid), 'comment': self.get_objects_comment(gid)}
+
     # # TODO: DATE FORMAT
     def get_meta(self, options=set(), r_str=False):
         if r_str:
@@ -212,7 +220,7 @@ class Investigation(object):
     def set_analysis(self, analysis):
         try:
             analysis = int(analysis)
-        except TypeError:
+        except (TypeError, ValueError):
             raise UpdateInvestigationError('analysis Not an integer')
         if 0 <= analysis <= 2:
             r_tracking.hset(f'investigations:data:{self.uuid}', 'analysis', analysis)
@@ -361,6 +369,9 @@ def create_investigation(user_org, user_id, level, date, name, description, anal
             investigation_uuid = generate_uuid()
     else:
         investigation_uuid = generate_uuid()
+    # Validate the analysis before registering this investigation in any index.
+    investigation = Investigation(investigation_uuid)
+    investigation.set_analysis(analysis)
     r_tracking.sadd('investigations:all', investigation_uuid)
     # user map
     r_tracking.sadd(f'investigations:user:{user_id}', investigation_uuid)    # TODO REFACTOR ME
@@ -369,13 +380,11 @@ def create_investigation(user_org, user_id, level, date, name, description, anal
     r_tracking.hset(f'investigations:data:{investigation_uuid}', 'creator_user', user_id)
 
     # TODO: limit info + name
-    investigation = Investigation(investigation_uuid)
     investigation.set_level(level, user_org)
 
     investigation.set_name(name)
     investigation.set_description(description)
     investigation.set_date(date)
-    investigation.set_analysis(analysis)
 
     # # TODO: sanityze tags
     if tags:
@@ -491,6 +500,7 @@ def api_add_investigation(json_dict):
         res = create_investigation(user_org, user_id, level, date, name, description, analysis, tags=tags)
     except UpdateInvestigationError as e:
         return e.message, 400
+    audit.analyst_created(user_id, 'investigation', Investigation(res))
     return res, 200
 
 # # TODO: edit threat level / status
@@ -519,11 +529,6 @@ def api_edit_investigation(user_org, user_id, user_role, json_dict):
     name = escape(name)
 
     analysis = json_dict.get('analysis', 0)
-    try:
-        investigation.set_analysis(analysis)
-    except UpdateInvestigationError:
-        return {"status": "error", "reason": "Invalid Investigation analysis"}, 400
-
     description = json_dict.get('description', '')
     description = escape(description)
     description = description[:50000]
@@ -531,16 +536,21 @@ def api_edit_investigation(user_org, user_id, user_role, json_dict):
     if not Tag.are_enabled_tags(tags):
         return {"status": "error", "reason": "Invalid/Disabled tags"}, 400
 
-    old_level = investigation.get_level()
-    if level != old_level:
-        investigation.reset_level(old_level, level, user_org)
+    try:
+        with audit.change('analyst', user_id, 'investigation', 'edit', investigation_uuid, investigation.get_audit_state):
+            investigation.set_analysis(analysis)
+            old_level = investigation.get_level()
+            if level != old_level:
+                investigation.reset_level(old_level, level, user_org)
 
-    investigation.set_name(name)
-    investigation.set_description(description)
-    investigation.set_tags(tags)
+            investigation.set_name(name)
+            investigation.set_description(description)
+            investigation.set_tags(tags)
 
-    timestamp = int(time.time())
-    investigation.set_last_change(timestamp)
+            timestamp = int(time.time())
+            investigation.set_last_change(timestamp)
+    except UpdateInvestigationError:
+        return {"status": "error", "reason": "Invalid Investigation analysis"}, 400
 
     return investigation_uuid, 200
 
@@ -555,7 +565,8 @@ def api_delete_investigation(user_org, user_id, user_role, json_dict):
     res = api_check_investigation_acl(investigation, user_org, user_id, user_role, 'delete')
     if res:
         return res
-    res = investigation.delete()
+    with audit.change('analyst', user_id, 'investigation', 'delete', investigation_uuid, investigation.get_audit_state):
+        res = investigation.delete()
     return res, 200
 
 def api_download_investigation(user_org, user_id, user_role, json_dict):
@@ -594,15 +605,16 @@ def api_register_object(user_org, user_id, user_role, json_dict):
     if obj_type not in ail_core.get_all_objects():
         return {"status": "error", "reason": f"Invalid Object Type: {obj_type}"}, 400
 
-    subtype = json_dict.get('subtype', '')
+    subtype = json_dict.get('subtype') or ''
     if subtype == 'None':
         subtype = ''
     obj_id = json_dict.get('id', '').rstrip()
 
     comment = json_dict.get('comment', '')
-    # if comment:
-    #     comment = escape(comment)
-    res = investigation.register_object(obj_id, obj_type, subtype, comment=comment)
+    gid = f'{obj_type}:{subtype}:{obj_id}'
+    with audit.change('analyst', user_id, 'investigation', 'add_object', investigation_uuid,
+                      lambda: investigation.get_audit_object_state(gid), data={'object_gid': gid}):
+        res = investigation.register_object(obj_id, obj_type, subtype, comment=comment)
     return res, 200
 
 def api_unregister_object(user_org, user_id, user_role, json_dict):
@@ -618,11 +630,14 @@ def api_unregister_object(user_org, user_id, user_role, json_dict):
         return res
 
     obj_type = json_dict.get('type', '').replace(' ', '')
-    subtype = json_dict.get('subtype', '')
+    subtype = json_dict.get('subtype') or ''
     if subtype == 'None':
         subtype = ''
-    obj_id = json_dict.get('id', '').replace(' ', '')
-    res = investigation.unregister_object(obj_id, obj_type, subtype)
+    obj_id = json_dict.get('id', '').rstrip()
+    gid = f'{obj_type}:{subtype}:{obj_id}'
+    with audit.change('analyst', user_id, 'investigation', 'remove_object', investigation_uuid,
+                      lambda: investigation.get_audit_object_state(gid), data={'object_gid': gid}):
+        res = investigation.unregister_object(obj_id, obj_type, subtype)
     return res, 200
 
 ## -- API -- ##

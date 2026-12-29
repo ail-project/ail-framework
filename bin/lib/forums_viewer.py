@@ -1085,23 +1085,11 @@ def api_post_detect_language(post_id):
     lang = post.detect_language()
     return {"language": lang}, 200
 
-def api_manually_translate_post(post_id, source, translation_target, translation):
+def api_manually_translate_post(post_id, source, translation_target, translation, *, user_id=None):
     post = Posts.Post(post_id)
     if not post.exists():
         return {"status": "error", "reason": "Unknown post"}, 404
-    if translation and len(translation) > 200000:
-        return {"status": "error", "reason": "Max Size reached"}, 400
-    all_languages = Language.get_all_languages()
-    if source not in all_languages:
-        return {"status": "error", "reason": "Unknown source Language"}, 400
-    post_language = post.get_language()
-    if post_language != source:
-        post.edit_language(post_language, source)
-    if translation:
-        if translation_target not in all_languages:
-            return {"status": "error", "reason": "Unknown target Language"}, 400
-        post.set_translation(translation_target, translation)
-    return None, 200
+    return Language.api_save_manual_translation(post, source, translation_target, translation, Language.get_all_languages, user_id=user_id)
 
 def api_get_subforum_last_thread_post(forum_id, subforum_id, thread_id):
     subforum = Subforums.Subforum(subforum_id, forum_id)

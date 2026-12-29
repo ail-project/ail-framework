@@ -121,40 +121,37 @@ class TestLanguageBCP47(unittest.TestCase):
         self.assertNotIn('eng', languages)
 
 
-class FakeRedis:
-    def scan_iter(self, match=None):
-        return ['obj:lang:message:1', 'obj:lang:message:2']
-
-
 class FakeMessage:
-    _languages = {
-        '1': {'eng', 'fr'},
-        '2': {'???', 'en-US'}
-    }
-
-    def __init__(self, message_id):
-        self.message_id = message_id
+    def __init__(self, message_id, languages):
+        self.id = message_id
+        self.languages = languages
 
     def get_languages(self):
-        return set(self._languages[self.message_id])
+        return set(self.languages)
 
     def get_global_id(self):
-        return f'message::{self.message_id}'
+        return f'message::{self.id}'
 
     def remove_language(self, language):
-        self._languages[self.message_id].discard(language)
+        self.languages.discard(language)
 
     def add_language(self, language):
-        self._languages[self.message_id].add(language)
+        self.languages.add(language)
 
 
 class TestMigrationScript(unittest.TestCase):
 
-    @patch.object(migrate_message_languages_to_bcp47.Messages, 'Message', FakeMessage)
-    def test_migrate_message_languages(self):
-        counters = migrate_message_languages_to_bcp47.migrate_message_languages(FakeRedis(), dry_run=False)
-        self.assertEqual(FakeMessage._languages['1'], {'en', 'fr'})
-        self.assertEqual(FakeMessage._languages['2'], {'en-US', '???'})
+    @patch.object(Language.audit, 'log')
+    @patch.object(migrate_message_languages_to_bcp47, 'chats_viewer')
+    def test_migrate_message_languages(self, chats, log):
+        messages = [FakeMessage('1', {'eng', 'fr'}), FakeMessage('2', {'???', 'en-US'})]
+        chats.get_nb_messages_iterator.return_value = len(messages)
+        chats.get_messages_iterator.return_value = iter(messages)
+        with patch.object(migrate_message_languages_to_bcp47.ail_updates, 'AILBackgroundUpdate'):
+            counters = migrate_message_languages_to_bcp47.migrate_message_languages(dry_run=False)
+        log.assert_not_called()
+        self.assertEqual(messages[0].get_languages(), {'en', 'fr'})
+        self.assertEqual(messages[1].get_languages(), {'en-US', '???'})
         self.assertEqual(counters['migrated_iso639_3'], 1)
         self.assertEqual(counters['already_valid_bcp47'], 2)
         self.assertEqual(counters['skipped_invalid'], 1)

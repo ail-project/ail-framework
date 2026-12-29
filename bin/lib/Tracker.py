@@ -25,6 +25,7 @@ sys.path.append(os.environ['AIL_BIN'])
 ##################################
 from packages import Date
 from lib.ail_core import get_objects_tracked, get_object_all_subtypes, get_objects_retro_hunted, validate_pagination
+from lib import ail_audit as audit
 from lib import ail_logger
 from lib import ail_orgs
 from lib import ConfigLoader
@@ -505,6 +506,18 @@ class Tracker:
         with open(filename, 'r') as f:
             rule_content = f.read()
         return rule_content
+
+    def get_audit_state(self):
+        state = {'type': self.get_type(), 'tracked': self.get_tracked(), 'level': self.get_level(),
+                 'enabled': self.is_enabled(), 'paused': self.is_paused(), 'description': self.get_description() or '',
+                 'filters': self.get_filters(), 'tags': self.get_tags(),
+                 'filter_duplicate_notification': self.is_duplicate_notification_filtering_enabled()}
+        if state['type'] == 'yara':
+            # Editing a custom rule replaces its contents at the same path.
+            if state['tracked'] == f'custom-rules/{self.uuid}.yar':
+                state['rule_content'] = self.get_rule_content()
+            state['blocklist_rule'] = self.get_blocklist_content()
+        return state
 
     def get_meta(self, options):
         if not options:
@@ -1454,6 +1467,7 @@ def api_add_tracker(dict_input, org, user_id):
     tracker_uuid = create_tracker(tracker_type, to_track, org, user_id, level, description=description, filters=filters,
                                   tags=tags, mails=mails, webhook=webhook, source=source, blocklist_rule=blocklist_rule)
 
+    audit.analyst_created(user_id, 'tracker', Tracker(tracker_uuid))
     return {'tracked': to_track, 'type': tracker_type, 'uuid': tracker_uuid}, 200
 
 def api_edit_tracker(dict_input, user_org, user_id, user_role):
@@ -1542,9 +1556,10 @@ def api_edit_tracker(dict_input, user_org, user_id, user_role):
         if res:
             return res
 
-    tracker.edit(tracker_type, to_track, level, user_org, description=description, filters=filters,
-                 tags=tags, mails=mails, webhook=webhook, notification_filter_duplicate=notification_filter_duplicate,
-                 source=source, blocklist_rule=blocklist_rule)
+    with audit.change('analyst', user_id, 'tracker', 'edit', tracker_uuid, tracker.get_audit_state):
+        tracker.edit(tracker_type, to_track, level, user_org, description=description, filters=filters,
+                     tags=tags, mails=mails, webhook=webhook, notification_filter_duplicate=notification_filter_duplicate,
+                     source=source, blocklist_rule=blocklist_rule)
     return {'tracked': to_track, 'type': tracker_type, 'uuid': tracker_uuid}, 200
 
 
@@ -1555,9 +1570,10 @@ def api_delete_tracker(data, user_org, user_id, user_role):
         return res
 
     tracker = Tracker(tracker_uuid)
-    return tracker.delete(), 200
+    with audit.change('analyst', user_id, 'tracker', 'delete', tracker_uuid, tracker.get_audit_state):
+        return tracker.delete(), 200
 
-def api_set_tracker_enabled(data, user_role):
+def api_set_tracker_enabled(data, user_role, user_id=None):
     if user_role != 'admin':
         return {"status": "error", "reason": "Access Denied"}, 403
 
@@ -1576,10 +1592,11 @@ def api_set_tracker_enabled(data, user_role):
         return {"status": "error", "reason": "Invalid tracker state"}, 400
 
     tracker = Tracker(tracker_uuid)
-    if enabled:
-        tracker.enable()
-    else:
-        tracker.disable()
+    with audit.change('analyst', user_id, 'tracker', 'enable' if enabled else 'disable', tracker_uuid, lambda: {'enabled': tracker.is_enabled()}):
+        if enabled:
+            tracker.enable()
+        else:
+            tracker.disable()
     return {'uuid': tracker_uuid, 'enabled': tracker.is_enabled()}, 200
 
 def api_set_tracker_paused(data, user_org, user_id, user_role):
@@ -1598,10 +1615,11 @@ def api_set_tracker_paused(data, user_org, user_id, user_role):
         return {"status": "error", "reason": "Invalid tracker state"}, 400
 
     tracker = Tracker(tracker_uuid)
-    if paused:
-        tracker.pause()
-    else:
-        tracker.resume()
+    with audit.change('analyst', user_id, 'tracker', 'pause' if paused else 'resume', tracker_uuid, lambda: {'paused': tracker.is_paused()}):
+        if paused:
+            tracker.pause()
+        else:
+            tracker.resume()
     return {
         'uuid': tracker_uuid,
         'enabled': tracker.is_enabled(),
@@ -1622,9 +1640,14 @@ def api_tracker_add_object(data, user_org, user_id, user_role):
             date = None
     try:
         obj_type, subtype, obj_id = object_gid.split(':', 2)
-    except (AttributeError, IndexError):
+    except (AttributeError, ValueError):
         return {"status": "error", "reason": "Invalid Object"}, 400
-    return tracker.add(obj_type, subtype, obj_id, date=date), 200
+
+    def membership():
+        return {'linked': tracker.is_tracked_obj(object_gid)}
+
+    with audit.change('analyst', user_id, 'tracker', 'add_object', tracker_uuid, membership, data={'object_gid': object_gid}):
+        return tracker.add(obj_type, subtype, obj_id, date=date), 200
 
 def api_tracker_remove_object(data, user_org, user_id, user_role):
     tracker_uuid = data.get('uuid')
@@ -1636,9 +1659,23 @@ def api_tracker_remove_object(data, user_org, user_id, user_role):
     object_gid = data.get('gid')
     try:
         obj_type, subtype, obj_id = object_gid.split(':', 2)
-    except (AttributeError, IndexError):
+    except (AttributeError, ValueError):
         return {"status": "error", "reason": "Invalid Object"}, 400
-    return tracker.remove(obj_type, subtype, obj_id), 200
+
+    def membership():
+        return {'linked': tracker.is_tracked_obj(object_gid)}
+
+    with audit.change('analyst', user_id, 'tracker', 'remove_object', tracker_uuid, membership, data={'object_gid': object_gid}):
+        return tracker.remove(obj_type, subtype, obj_id), 200
+
+
+def _update_match_status(user_id, model, owner, object_gid, update):
+    def status():
+        return {'status': owner.get_obj_status(object_gid)}
+
+    with audit.change('analyst', user_id, model, 'object_status', owner.uuid, status, data={'object_gid': object_gid}):
+        return update(object_gid), 200
+
 
 def api_tracker_object_status_done(data, user_org, user_id, user_role):
     tracker_uuid = data.get('uuid')
@@ -1650,7 +1687,7 @@ def api_tracker_object_status_done(data, user_org, user_id, user_role):
     object_gid = data.get('gid')
     if not tracker.is_tracked_obj(object_gid):
         return {"status": "error", "reason": "Not Tracked Object"}, 404
-    return tracker.obj_done(object_gid), 200
+    return _update_match_status(user_id, 'tracker', tracker, object_gid, tracker.obj_done)
 
 def api_tracker_object_status_reject(data, user_org, user_id, user_role):
     tracker_uuid = data.get('uuid')
@@ -1662,7 +1699,7 @@ def api_tracker_object_status_reject(data, user_org, user_id, user_role):
     object_gid = data.get('gid')
     if not tracker.is_tracked_obj(object_gid):
         return {"status": "error", "reason": "Not Tracked Object"}, 404
-    return tracker.obj_reject(object_gid), 200
+    return _update_match_status(user_id, 'tracker', tracker, object_gid, tracker.obj_reject)
 
 def api_tracker_object_status_unread(data, user_org, user_id, user_role):
     tracker_uuid = data.get('uuid')
@@ -1674,7 +1711,7 @@ def api_tracker_object_status_unread(data, user_org, user_id, user_role):
     object_gid = data.get('gid')
     if not tracker.is_tracked_obj(object_gid):
         return {"status": "error", "reason": "Not Tracked Object"}, 404
-    return tracker.delete_obj_status(object_gid), 200
+    return _update_match_status(user_id, 'tracker', tracker, object_gid, tracker.delete_obj_status)
 
 def api_tracker_object_status_read(data, user_org, user_id, user_role):
     tracker_uuid = data.get('uuid')
@@ -1686,7 +1723,7 @@ def api_tracker_object_status_read(data, user_org, user_id, user_role):
     object_gid = data.get('gid')
     if not tracker.is_tracked_obj(object_gid):
         return {"status": "error", "reason": "Not Tracked Object"}, 404
-    return tracker.obj_read(object_gid), 200
+    return _update_match_status(user_id, 'tracker', tracker, object_gid, tracker.obj_read)
 
 ## -- CREATE TRACKER -- ##
 
@@ -2146,6 +2183,16 @@ class RetroHunt:
             rule_dict = {self.uuid: os.path.join(get_yara_rules_dir(), rule)}
             rule = yara.compile(filepaths=rule_dict)
         return rule
+
+    def get_audit_state(self):
+        rule = self.get_rule()
+        custom = rule == f'custom-rules/{self.uuid}.yar'
+        state = {'name': self.get_name(), 'description': self.get_description() or '', 'level': self.get_level(),
+                 'type': 'yara_custom' if custom else 'yara_default', 'rule': rule, 'timeout': self.get_timeout(),
+                 'filters': self.get_filters(), 'tags': self.get_tags(), 'blocklist_rule': self.get_blocklist_content()}
+        if custom:
+            state['rule_content'] = get_yara_rule_content(rule)
+        return state
 
     # add timeout ?
     def get_meta(self, options=set()):
@@ -2645,7 +2692,8 @@ def api_edit_retro_hunt_task(data, user_org, user_id, user_role):
     if level not in {1, 2}:
         return {'status': 'error', 'reason': 'Invalid level'}, 400
 
-    retro_hunt.edit(name, description, level=level, org_uuid=user_org)
+    with audit.change('analyst', user_id, 'retro_hunt', 'edit', task_uuid, retro_hunt.get_audit_state):
+        retro_hunt.edit(name, description, level=level, org_uuid=user_org)
     return {'uuid': task_uuid}, 200
 
 def api_pause_retro_hunt_task(user_org, user_id, user_role, task_uuid):
@@ -2659,7 +2707,8 @@ def api_pause_retro_hunt_task(user_org, user_id, user_role, task_uuid):
     task_state = retro_hunt.get_state()
     if task_state not in ['pending', 'running']:
         return {"status": "error", "reason": f"Task {task_uuid} not paused, current state: {task_state}"}, 400
-    retro_hunt.pause()
+    with audit.change('analyst', user_id, 'retro_hunt', 'pause', task_uuid, lambda: {'state': retro_hunt.get_state()}):
+        retro_hunt.pause()
     return task_uuid, 200
 
 def api_resume_retro_hunt_task(user_org, user_id, user_role, task_uuid):
@@ -2673,7 +2722,8 @@ def api_resume_retro_hunt_task(user_org, user_id, user_role, task_uuid):
     if not retro_hunt.is_paused():
         return {"status": "error",
                 "reason": f"Task {task_uuid} not paused, current state: {retro_hunt.get_state()}"}, 400
-    retro_hunt.resume()
+    with audit.change('analyst', user_id, 'retro_hunt', 'resume', task_uuid, lambda: {'state': retro_hunt.get_state()}):
+        retro_hunt.resume()
     return task_uuid, 200
 
 def api_validate_rule_to_add(rule, rule_type):
@@ -2779,6 +2829,7 @@ def api_create_retro_hunt_task(dict_input, user_org, user_id):
 
     task_uuid = create_retro_hunt(user_org, user_id, level, name, task_type, rule, description=description,
                                   mails=mails, tags=tags, timeout=30, filters=filters, source=source, blocklist_rule=blocklist_rule)
+    audit.analyst_created(user_id, 'retro_hunt', RetroHunt(task_uuid))
     return {'name': name, 'rule': rule, 'type': task_type, 'uuid': task_uuid}, 200
 
 def api_delete_retro_hunt_task(user_org, user_id, user_role, task_uuid):
@@ -2792,7 +2843,8 @@ def api_delete_retro_hunt_task(user_org, user_id, user_role, task_uuid):
     if retro_hunt.is_running() and retro_hunt.get_state() not in ['completed', 'paused']:
         return {"status": "error", "reason": "You can't delete a running task"}, 400
     else:
-        return retro_hunt.delete(), 200
+        with audit.change('analyst', user_id, 'retro_hunt', 'delete', task_uuid, retro_hunt.get_audit_state):
+            return retro_hunt.delete(), 200
 
 def api_retro_hunt_object_status_done(data, user_org, user_id, user_role):
     retro_uuid = data.get('uuid')
@@ -2806,7 +2858,7 @@ def api_retro_hunt_object_status_done(data, user_org, user_id, user_role):
     object_gid = data.get('gid')
     if not retro_hunt.is_retro_hunted_obj(object_gid):
         return {"status": "error", "reason": "Not Retro Hunted Object"}, 404
-    return retro_hunt.obj_done(object_gid), 200
+    return _update_match_status(user_id, 'retro_hunt', retro_hunt, object_gid, retro_hunt.obj_done)
 
 def api_retro_hunt_object_status_reject(data, user_org, user_id, user_role):
     retro_uuid = data.get('uuid')
@@ -2820,7 +2872,7 @@ def api_retro_hunt_object_status_reject(data, user_org, user_id, user_role):
     object_gid = data.get('gid')
     if not retro_hunt.is_retro_hunted_obj(object_gid):
         return {"status": "error", "reason": "Not Retro Hunted Object"}, 404
-    return retro_hunt.obj_reject(object_gid), 200
+    return _update_match_status(user_id, 'retro_hunt', retro_hunt, object_gid, retro_hunt.obj_reject)
 
 def api_retro_hunt_object_status_unread(data, user_org, user_id, user_role):
     retro_uuid = data.get('uuid')
@@ -2834,7 +2886,7 @@ def api_retro_hunt_object_status_unread(data, user_org, user_id, user_role):
     object_gid = data.get('gid')
     if not retro_hunt.is_retro_hunted_obj(object_gid):
         return {"status": "error", "reason": "Not Retro Hunted Object"}, 404
-    return retro_hunt.delete_obj_status(object_gid), 200
+    return _update_match_status(user_id, 'retro_hunt', retro_hunt, object_gid, retro_hunt.delete_obj_status)
 
 def api_retro_hunt_object_status_read(data, user_org, user_id, user_role):
     retro_uuid = data.get('uuid')
@@ -2848,7 +2900,7 @@ def api_retro_hunt_object_status_read(data, user_org, user_id, user_role):
     object_gid = data.get('gid')
     if not retro_hunt.is_retro_hunted_obj(object_gid):
         return {"status": "error", "reason": "Not Retro Hunted Object"}, 404
-    return retro_hunt.obj_read(object_gid), 200
+    return _update_match_status(user_id, 'retro_hunt', retro_hunt, object_gid, retro_hunt.obj_read)
 
 def api_retro_hunt_remove_object(data, user_org, user_id, user_role):
     retro_uuid = data.get('uuid')
@@ -2862,7 +2914,9 @@ def api_retro_hunt_remove_object(data, user_org, user_id, user_role):
     object_gid = data.get('gid')
     if not retro_hunt.is_retro_hunted_obj(object_gid):
         return {"status": "error", "reason": "Not Retro Hunted Object"}, 404
-    return retro_hunt.remove(object_gid), 200
+    result = retro_hunt.remove(object_gid)
+    audit.log('analyst', user_id, 'retro_hunt', 'remove_object', retro_uuid, data={'object_gid': object_gid})
+    return result, 200
 
 ################################################################################
 ################################################################################

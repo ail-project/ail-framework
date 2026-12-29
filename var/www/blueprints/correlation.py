@@ -11,7 +11,7 @@ import json
 from urllib.parse import urlsplit
 
 from flask import Flask, render_template, jsonify, request, Blueprint, redirect, url_for, Response, abort
-from flask_login import login_required
+from flask_login import login_required, current_user
 
 sys.path.append('modules')
 import Flask_config
@@ -24,6 +24,7 @@ sys.path.append(os.environ['AIL_BIN'])
 ##################################
 # Import Project packages
 ##################################
+from lib import ail_audit as audit
 from lib.objects import ail_objects
 from lib import chats_viewer
 from lib import Tag
@@ -252,7 +253,7 @@ def show_correlation():
             dict_object['has_dedicated_view'] = urlsplit(dict_object['object_link']).path != url_for('correlation.show_correlation')
             dict_object['default_filter'] = sorted(ail_objects.get_default_correlation_objects())
 
-            return render_template("show_correlation.html", dict_object=dict_object, bootstrap_label=bootstrap_label,
+            return render_template("show_correlation.html", audit_target=('object', dict_object['gid']), dict_object=dict_object, bootstrap_label=bootstrap_label,
                                    tags_selector_data=Tag.get_tags_selector_data(),
                                    meta=dict_object["metadata_card"],
                                    ollama_enabled=images_engine.is_ollama_enabled(),
@@ -339,6 +340,7 @@ def correlation_delete():
         return abort(404)
 
     ail_objects.delete_obj_correlations(obj_type, subtype, obj_id)
+    audit.log('analyst', current_user.get_user_id(), 'object', 'delete_correlations', f'{obj_type}:{subtype}:{obj_id}')
     return redirect(url_for('correlation.show_correlation', type=obj_type, subtype=subtype, id=obj_id))
 
 @correlation.route('/correlation/tags/add', methods=['POST'])
@@ -392,10 +394,13 @@ def correlation_tags_add():
             result, status = ail_objects.api_add_objects_tags(object_ids, tags)
             if status != 200:
                 return result, status
+            count = result['tagged']
         else:
-            ail_objects.obj_correlations_objs_add_tags(obj_type, subtype, obj_id, tags, filter_types=filter_types,
-                                                       objs_hidden=hidden,
-                                                       lvl=level + 1, nb_max=nb_max)
+            tagged = ail_objects.obj_correlations_objs_add_tags(obj_type, subtype, obj_id, tags, filter_types=filter_types,
+                                                                objs_hidden=hidden, lvl=level + 1, nb_max=nb_max)
+            count = len(tagged)
+        audit.log('analyst', current_user.get_user_id(), 'object', 'tag_correlations', f'{obj_type}:{subtype}:{obj_id}',
+                  data={'count': count, 'tags': tags, 'relationship_view': relationship_view})
     endpoint = 'correlation.show_relationship' if relationship_view else 'correlation.show_correlation'
     extra = {'relationships': ','.join(sorted(ail_objects.sanitize_relationships(request.form.get('tag_relationships', '').split(','))))} if relationship_view else {}
     return redirect(url_for(endpoint,
@@ -538,7 +543,7 @@ def show_relationship():
             dict_object['default_filter'] = sorted(relationship_object_types)
             dict_object['relationship_filter_options'] = get_relationship_filter_options(dict_object['nb_relation'])
             dict_object['nb_relationships'] = sum(sum(counts.values()) for counts in dict_object['nb_relation'].values())
-            return render_template("show_relationship.html", dict_object=dict_object, bootstrap_label=bootstrap_label,
+            return render_template("show_relationship.html", audit_target=('object', dict_object['gid']), dict_object=dict_object, bootstrap_label=bootstrap_label,
                                    tags_selector_data=Tag.get_tags_selector_data(),
                                    meta=dict_object["metadata_card"],
                                    ollama_enabled=images_engine.is_ollama_enabled(),

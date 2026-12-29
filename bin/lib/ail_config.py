@@ -190,6 +190,7 @@ def create_user_config_misp(user_id, url, key, ssl, description):
     else:
         ssl = bool(ssl)
         misp_cong.set_config({'url': url, 'key': key, 'ssl': str(ssl), 'description': description})
+        return uuidv5
 
 def edit_user_config_misp(uuidv5, user_id, url, key, ssl, description):
     new_uuidv5 = generate_uuid5(f'{url}|{key}')

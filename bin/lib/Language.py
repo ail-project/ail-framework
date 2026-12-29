@@ -17,6 +17,7 @@ sys.path.append(os.environ['AIL_BIN'])
 ##################################
 # Import Project packages
 ##################################
+from lib import ail_audit as audit
 from lib import ail_logger
 from lib.ConfigLoader import ConfigLoader
 from lib.ail_core import get_object_all_subtypes, generate_uuid
@@ -770,6 +771,30 @@ def delete_obj_translation(obj_global_id, language, field=''):
     r_cache.delete(f'translation:{language}:{obj_global_id}:')
     r_lang.hdel(f'tr:{obj_global_id}:{field}', language)
 
+
+def api_save_manual_translation(obj, source, target, translation, get_languages, *, user_id=None):
+    """Validate the whole form before changing the language or saving a translation."""
+    if translation and len(translation) > 200000:
+        return {'status': 'error', 'reason': 'Max Size reached'}, 400
+    languages = get_languages()
+    if source not in languages:
+        return {'status': 'error', 'reason': 'Unknown source Language'}, 400
+    if translation and target not in languages:
+        return {'status': 'error', 'reason': 'Unknown target Language'}, 400
+
+    obj_gid = obj.get_global_id()
+    previous = obj.get_language()
+    if previous != source:
+        obj.edit_language(previous, source)
+        audit.log('analyst', user_id, 'object', 'edit_language', obj_gid, old={'language': previous}, new={'language': source})
+
+    # Forms may resubmit an existing translation. Read only the saved value,
+    # since obj.get_translation() can start an automatic translation.
+    if translation and get_object_translation_language(obj_gid, target) != translation:
+        obj.set_translation(target, translation)
+        audit.log('analyst', user_id, 'object', 'translate', obj_gid, data={'source_language': source, 'target_language': target})
+    return None, 200
+
 ## --LANGUAGE ENGINE-- ##
 
 
@@ -1069,7 +1094,7 @@ class TranslationTask:
     def delete(self):
         r_lang.srem('tasks:translation', self.uuid)
         r_lang.srem(f'tasks:translation:obj:{self.get_object()}', self.uuid)
-        r_lang.delete(f'task:tr:{self.uuid}')
+        return r_lang.delete(f'task:tr:{self.uuid}')
 
 def exists_task(obj_gid, source, target):
     task_uuid = False
@@ -1121,11 +1146,15 @@ def api_get_object_translation_tasks_progress(tasks_uuid):
     return tasks, 200
 
 
-def api_delete_translation_task(task_uuid):
+def api_delete_translation_task(task_uuid, *, user_id=None):
     task = TranslationTask(task_uuid)
-    if not task.exists():
+    # The worker also deletes completed tasks. Only audit a successful manual removal.
+    obj_gid, source, target = r_lang.hmget(f'task:tr:{task_uuid}', ('object', 'source', 'target'))
+    if not obj_gid or not task.delete():
         return {'error': 'Unknown translation task'}, 404
-    return task.delete(), 200
+    audit.log('analyst', user_id, 'translation_task', 'delete', task_uuid,
+              data={'object_gid': obj_gid, 'source_language': source, 'target_language': target})
+    return None, 200
 
 
 if __name__ == '__main__':

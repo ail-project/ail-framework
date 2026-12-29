@@ -22,6 +22,7 @@ sys.path.append(os.environ['AIL_BIN'])
 ##################################
 # Import Project packages
 ##################################
+from lib import ail_audit as audit
 from lib import ail_config
 from lib import ail_core
 from lib import Investigations
@@ -91,7 +92,7 @@ def show_investigation():
             obj_meta['comment'] = comment
         objs.append(obj_meta)
     misps = ail_config.get_user_misps_selector(user_id)
-    return render_template("view_investigation.html", bootstrap_label=bootstrap_label,
+    return render_template("view_investigation.html", audit_target=('investigation', investigation.uuid), bootstrap_label=bootstrap_label,
                            misps=misps, misp_url=misp_url,
                            metadata=metadata, investigation_objs=objs)
 
@@ -188,7 +189,7 @@ def edit_investigation():  # TODO CHECK ACL
         tags_selector_data = Tag.get_tags_selector_data()
         tags_selector_data['taxonomies_tags'] = taxonomies_tags
         tags_selector_data['galaxies_tags'] = galaxies_tags
-        return render_template("add_investigation.html", edit=True,
+        return render_template("add_investigation.html", audit_target=('investigation', investigation.uuid), edit=True,
                                tags_selector_data=tags_selector_data, metadata=metadata)
 
 @investigations_b.route("/investigation/delete", methods=['GET'])
@@ -222,7 +223,9 @@ def investigation_download():
     zip_file = ail_objects.download_objects(res[0]['objs'])
     if not zip_file:
         abort(404)
-    return send_file(zip_file, download_name=res[0]['filename'], as_attachment=True)
+    response = send_file(zip_file, download_name=res[0]['filename'], as_attachment=True)
+    audit.log('analyst', user_id, 'investigation', 'export', investigation_uuid, data={'format': 'zip', 'count': len(res[0]['objs'])})
+    return response
 
 
 @investigations_b.route("/investigation/object/register", methods=['GET'])
@@ -243,8 +246,8 @@ def register_investigation():
     object_type = object_type.replace(' ', '')
     if object_type not in ail_core.get_all_objects():
         return {"status": "error", "reason": f"Invalid Object Type: {object_type}"}, 400
-    if object_subtype == 'None':
-        object_type = ''
+    if not object_subtype or object_subtype == 'None':
+        object_subtype = ''
     object_id = object_id.rstrip()
     if not ail_objects.exists_obj(object_type, object_subtype, object_id):
         return {"status": "error", "reason": f"Unknown Object: {object_type}:{object_subtype}:{object_id}"}, 404

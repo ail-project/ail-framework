@@ -9,7 +9,7 @@ import json
 from datetime import date, timedelta
 
 from flask import render_template, jsonify, request, Blueprint, url_for, Response, abort
-from flask_login import login_required
+from flask_login import login_required, current_user
 
 # Import Role_Manager
 from Role_Manager import login_read_only
@@ -18,6 +18,7 @@ sys.path.append(os.environ['AIL_BIN'])
 ##################################
 # Import Project packages
 ##################################
+from lib import ail_audit as audit
 from lib import ail_core
 from lib.objects import abstract_subtype_object
 from lib.objects import ail_objects
@@ -174,6 +175,7 @@ def subtype_lookup(obj_type):
     obj = ail_objects.get_object(obj_type, subtype, object_id)
     if not obj.exists():
         return jsonify(error=f'No matching {labels["item"]}. Check the {labels["group"]} and {labels["item"]}.'), 404
+    audit.search(current_user.get_user_id(), obj_type, object_id, count=1, filters={'subtype': subtype})
     return jsonify(url=obj.get_link(flask_context=True))
 
 

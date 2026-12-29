@@ -191,6 +191,9 @@ class Dataset(AbstractObject):
     def get_description(self):
         return self._get_field('description')
 
+    def get_audit_state(self):
+        return {'name': self.get_name(), 'description': self.get_description()}
+
     def get_creator(self):
         return self._get_field('creator')
 

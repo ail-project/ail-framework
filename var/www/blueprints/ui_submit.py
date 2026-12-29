@@ -18,6 +18,7 @@ from werkzeug.wsgi import get_input_stream
 ##################################
 from Role_Manager import form_csrf_token, login_read_only, login_user_no_api, no_cache, validate_form_csrf
 from blueprints.dashboard import ITEM_ICON
+from lib import ail_audit as audit
 from lib import ail_core, submissions
 from lib.objects import Datasets, ail_objects
 
@@ -68,6 +69,7 @@ def _submission_form(error=None):
 
 def _history(all_users=False):
     if all_users and not current_user.is_admin():
+        audit.log('authentication', current_user.get_user_id(), 'endpoint', 'access_denied', request.endpoint, data={'required_role': 'admin'})
         abort(403)
     page = max(1, request.args.get('page', 1, type=int))
     rows, more = submissions.history(None if all_users else current_user.get_user_id(), page)
@@ -130,7 +132,7 @@ def result(job_id):
     data = submissions.result(str(job_id), current_user.get_user_id(), current_user.is_admin())
     if data is None:
         abort(404)
-    return render_template('submission_result.html', job=data)
+    return render_template('submission_result.html', audit_target=('submission', str(job_id)), job=data)
 
 
 @submit.get('/submit/status')

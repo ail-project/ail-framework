@@ -11,9 +11,12 @@ import json
 import pycountry
 import secrets
 import hmac
+from datetime import datetime, timezone
 
-from flask import render_template, jsonify, request, Blueprint, redirect, url_for, Response, abort, flash, session
+from flask import current_app, render_template, jsonify, request, Blueprint, redirect, url_for, Response, abort, flash, session
 from flask_login import login_required, current_user
+from itsdangerous import BadData, URLSafeSerializer
+from redis.exceptions import RedisError
 
 # Import Role_Manager
 from Role_Manager import login_admin, login_user, login_read_only, no_cache
@@ -22,6 +25,7 @@ sys.path.append(os.environ['AIL_BIN'])
 ##################################
 # Import Project packages
 ##################################
+from lib import ail_audit as audit
 from lib import ail_updates
 from lib import ail_orgs
 from lib import ail_config
@@ -44,6 +48,7 @@ settings_b = Blueprint('settings_b', __name__, template_folder=os.path.join(os.e
 # bootstrap_label = Flask_config.bootstrap_label
 config_loader = ConfigLoader()
 r_cache = config_loader.get_redis_conn("Redis_Cache")
+audit_zmq_enabled = config_loader.get_config_boolean('Audit_ZMQ', 'enabled')
 config_loader = None
 
 # ============ FUNCTIONS ============
@@ -52,6 +57,81 @@ def create_json_response(data, status_code):
     return Response(json.dumps(data, indent=2, sort_keys=True), mimetype='application/json'), status_code
 
 # ============= ROUTES ==============
+
+def _audit_time(timestamp):
+    if not isinstance(timestamp, int) or not 0 <= timestamp < 253402300800000:
+        return '—'
+    return datetime.fromtimestamp(timestamp / 1000, timezone.utc).strftime('%Y-%m-%d %H:%M:%S.%f')[:-3]
+
+
+@settings_b.route('/settings/audit', methods=['GET', 'POST'])
+@login_required
+@login_admin
+@no_cache
+def audit_logs():
+    admin_id = current_user.get_user_id()
+    csrf = session.setdefault('audit_csrf', secrets.token_urlsafe(32))
+    # Bind the original filters and stream boundary to this session. A new search always gets audited.
+    signer = URLSafeSerializer(current_app.secret_key, salt=f'audit-page-{admin_id}-{csrf}')
+    filters = {}
+    window = {}
+    if request.method == 'POST':
+        if not hmac.compare_digest(csrf.encode(), request.form.get('csrf', '').encode()):
+            abort(403)
+        if 'cursor' in request.form:
+            try:
+                filters, window = signer.loads(request.form['cursor'])
+            except BadData:
+                abort(400)
+        else:
+            filters = {field: value for field, value in request.form.items() if field != 'csrf' and value}
+
+    page = None
+    error = None
+    status = 200
+    cursors = {}
+    try:
+        page = audit.browse_events(filters, **window)
+        for direction, bound in (('older', 'before'), ('newer', 'after')):
+            if page[direction]:
+                cursors[direction] = signer.dumps((filters, {bound: page[direction], 'newest': page['newest']}))
+    except audit.InvalidFilter as exc:
+        error, status = str(exc), 400
+    except RedisError:
+        error, status = 'Audit storage is unavailable. Try again later.', 503
+    except (KeyError, TypeError, ValueError, RecursionError):
+        error, status = 'An audit entry could not be read.', 500
+
+    settings = {'enabled': audit.ENABLED, 'categories': audit.CATEGORIES, 'level': audit.ANALYST_ACTIVITY,
+                'retention': audit.RETENTION_DAYS, 'zmq': audit_zmq_enabled}
+    orgs = {uuid: ail_orgs.Organisation(uuid).get_name() for uuid in ail_orgs.get_orgs()}
+    html = render_template('audit_logs.html', page=page, filters=filters, cursors=cursors,
+                           csrf=csrf, error=error, audit_settings=settings, audit_time=_audit_time, going_newer='after' in window,
+                           users=sorted(ail_users.get_users()), orgs=orgs, examine_limit=audit.EXAMINE_LIMIT)
+    if status == 200 and not window and request.method != 'HEAD':
+        data = {'nb_results': len(page['events'])}
+        if filters:
+            data['filter_fields'] = sorted(filters)
+        audit.log('administration', admin_id, 'audit_log', 'search' if filters else 'list', data=data)
+    return html, status
+
+
+@settings_b.route('/settings/audit/event/<event_id>')
+@login_required
+@login_admin
+@no_cache
+def audit_event(event_id):
+    try:
+        event, status = audit.api_get_event(current_user.get_user_id(), event_id, request_type='web')
+    except RedisError:
+        return 'Audit storage is unavailable.', 503
+    except (KeyError, TypeError, ValueError, RecursionError):
+        return 'This audit event could not be read.', 500
+    if status != 200:
+        return event['reason'], status
+    fields = sorted(event.get('old', {}).keys() | event.get('new', {}).keys())
+    return render_template('audit_event.html', event=event, fields=fields, audit_time=_audit_time)
+
 
 @settings_b.route('/settings/misp-modules', methods=['GET'])
 @login_required
@@ -99,6 +179,7 @@ def settings_misp_modules_service():
         data = _misp_settings_request()
         client = ail_misp.MISPModuleClient()
         client.save_service_settings(data)
+        audit.log('administration', current_user.get_user_id(), 'misp_modules', 'edit')
         settings = client.get_settings()
     except ail_misp.MISPModuleError as error:
         return jsonify(error.to_dict()), error.status
@@ -114,6 +195,7 @@ def settings_misp_modules_module(name):
         data = _misp_settings_request()
         client = ail_misp.MISPModuleClient()
         client.save_module_settings(name, data)
+        audit.log('administration', current_user.get_user_id(), 'misp_module', 'edit', name)
     except ail_misp.MISPModuleError as error:
         return jsonify(error.to_dict()), error.status
     return jsonify({'status': 'success', 'module': name})
@@ -159,6 +241,8 @@ def settings_meilisearch_indexing(index_name):
     result, status_code = search_engine.set_indexing_enabled(index_name, enabled == 'true')
     if status_code == 400:
         abort(400)
+    # Disabling indexing takes effect even if cancellation of queued tasks fails.
+    audit.log('administration', current_user.get_user_id(), 'meilisearch_index', 'enable' if enabled == 'true' else 'disable', index_name)
     flash(result.get('error') or result['message'], 'meilisearch-warning' if status_code >= 400 else 'meilisearch-info')
     return redirect(url_for('settings_b.settings_meilisearch'))
 
@@ -167,6 +251,8 @@ def settings_meilisearch_indexing(index_name):
 @login_admin
 def settings_meilisearch_cancel_enqueued_tasks():
     result, status_code = search_engine.cancel_meilisearch_enqueued_tasks()
+    if status_code == 200:
+        audit.log('administration', current_user.get_user_id(), 'meilisearch', 'cancel_enqueued_tasks')
     flash(result.get('error') or result['message'], 'meilisearch-danger' if status_code >= 400 else 'meilisearch-info')
     return redirect(url_for('settings_b.settings_meilisearch'))
 
@@ -247,7 +333,7 @@ def user_otp_disable_self():
 @login_admin
 def user_otp_reset_self():  # TODO ask for password ?
     user_id = current_user.get_user_id()
-    r = ail_users.api_reset_user_otp(user_id, user_id, request.access_route[0])
+    r = ail_users.api_reset_user_otp(user_id, user_id, request.access_route[0], self_service=True)
     if r[1] != 200:
         return create_json_response(r[0], r[1])
     else:
@@ -259,7 +345,7 @@ def user_otp_reset_self():  # TODO ask for password ?
 @login_admin
 def user_otp_enable():
     user_id = request.args.get('user_id')
-    r = ail_users.api_enable_user_otp(user_id, request.access_route[0])
+    r = ail_users.api_enable_user_otp(user_id, request.access_route[0], admin_id=current_user.get_user_id())
     if r[1] != 200:
         return create_json_response(r[0], r[1])
     user = ail_users.AILUser.get(user_id)
@@ -271,7 +357,7 @@ def user_otp_enable():
 @login_admin
 def user_otp_disable():
     user_id = request.args.get('user_id')
-    r = ail_users.api_disable_user_otp(user_id, request.access_route[0])
+    r = ail_users.api_disable_user_otp(user_id, request.access_route[0], admin_id=current_user.get_user_id())
     if r[1] != 200:
         return create_json_response(r[0], r[1])
     user = ail_users.AILUser.get(user_id)
@@ -358,6 +444,7 @@ def edit_misp_post():
     if r[1] != 200:
         return create_json_response(r[0], r[1])
     else:
+        audit.log('administration', user_id, 'misp_connection', 'edit' if uuidv5 else 'create', r[0])
         return redirect(url_for('settings_b.user_profile'))
 
 @settings_b.route("/settings/user/misp/delete", methods=['GET'])
@@ -367,7 +454,9 @@ def delete_misp():
     conf_uuid = request.args.get('uuid')
     if conf_uuid:
         user_id = current_user.get_user_id()
-        ail_config.api_delete_user_misp(user_id, {'uuid': conf_uuid})
+        _, status = ail_config.api_delete_user_misp(user_id, {'uuid': conf_uuid})
+        if status == 200:
+            audit.log('administration', user_id, 'misp_connection', 'delete', conf_uuid)
     return redirect(url_for('settings_b.user_profile'))
 
 ## --USER MISP-- ##
@@ -410,6 +499,7 @@ def edit_flowintel_post():
     if r[1] != 200:
         return create_json_response(r[0], r[1])
     else:
+        audit.log('administration', user_id, 'flowintel_connection', 'edit' if uuidv5 else 'create', r[0])
         return redirect(url_for('settings_b.user_profile'))
 
 @settings_b.route("/settings/user/flowintel/delete", methods=['GET'])
@@ -419,7 +509,9 @@ def delete_flowintel():
     conf_uuid = request.args.get('uuid')
     if conf_uuid:
         user_id = current_user.get_user_id()
-        ail_config.api_delete_user_flowintel(user_id, {'uuid': conf_uuid})
+        _, status = ail_config.api_delete_user_flowintel(user_id, {'uuid': conf_uuid})
+        if status == 200:
+            audit.log('administration', user_id, 'flowintel_connection', 'delete', conf_uuid)
     return redirect(url_for('settings_b.user_profile'))
 
 ## --USER FLOWINTEL-- ##
@@ -435,6 +527,7 @@ def edit_rulezet():
     r = ail_users.api_edit_user_rulezet_api_key(user_id, api_key)
     if r[1] != 200:
         return redirect(url_for('settings_b.user_profile', rulezet_error=r[0].get('reason')))
+    audit.log('administration', user_id, 'rulezet_connection', 'edit', user_id)
     return redirect(url_for('settings_b.user_profile', rulezet_success='Rulezet API key saved successfully'))
 
 @settings_b.route("/settings/user/rulezet/delete", methods=['GET'])
@@ -445,6 +538,7 @@ def delete_rulezet():
     r = ail_users.api_delete_user_rulezet_api_key(user_id)
     if r[1] != 200:
         return redirect(url_for('settings_b.user_profile', rulezet_error=r[0].get('reason')))
+    audit.log('administration', user_id, 'rulezet_connection', 'delete', user_id)
     return redirect(url_for('settings_b.user_profile', rulezet_success='Rulezet API key removed successfully'))
 
 ## --USER RULEZET-- ##
@@ -469,6 +563,7 @@ def purge_failed_login():
         for key in r_cache.scan_iter(pattern):
             r_cache.delete(key)
             purged += 1
+    audit.log('administration', current_user.get_user_id(), 'user', 'purge_failed_login', data={'count': purged})
     return redirect(url_for('settings_b.users_list', purged_failed_login=purged))
 
 
@@ -479,13 +574,14 @@ def purge_user_otp_timeout():
     user_id = request.args.get('user_id')
     if user_id:
         r_cache.delete(f'failed_otp_user_id:{user_id}')
+        audit.log('administration', current_user.get_user_id(), 'user', 'purge_otp_timeout', user_id)
     return redirect(url_for('settings_b.users_list', purged_otp_user=user_id))
 
 @settings_b.route("/settings/user/logout", methods=['GET'])
 @login_required
 @login_admin
 def user_logout():
-    user_id = request.args.get('user_id') # TODO LOGS
+    user_id = request.args.get('user_id')
     admin_id = current_user.get_user_id()
     r = ail_users.api_logout_user(admin_id, user_id, request.access_route[0], request.user_agent)
     if r[1] != 200:
@@ -497,7 +593,7 @@ def user_logout():
 @login_required
 @login_admin
 def users_logout():
-    admin_id = current_user.get_user_id() # TODO LOGS
+    admin_id = current_user.get_user_id()
     r = ail_users.api_logout_users(admin_id, request.access_route[0], request.user_agent)
     if r[1] != 200:
         return create_json_response(r[0], r[1])
@@ -799,7 +895,8 @@ def passive_dns():
 @login_admin
 def passive_dns_change_state():
     new_state = request.args.get('state') == 'enable'
-    passivedns_enabled = d4.change_passive_dns_state(new_state)
+    if d4.change_passive_dns_state(new_state):
+        audit.log('administration', current_user.get_user_id(), 'd4_passive_dns', 'enable' if new_state else 'disable')
     return redirect(url_for('settings_b.passive_dns'))
 
 @settings_b.route("/settings/passivedns/enable", methods=['GET'])
@@ -807,6 +904,7 @@ def passive_dns_change_state():
 @login_admin
 def passive_dns_enable():
     passivedns.enable_passive_dns()
+    audit.log('administration', current_user.get_user_id(), 'passive_dns', 'enable')
     return redirect(url_for('settings_b.passive_dns'))
 
 @settings_b.route("/settings/passivedns/disable", methods=['GET'])
@@ -814,6 +912,7 @@ def passive_dns_enable():
 @login_admin
 def passive_dns_disable():
     passivedns.disable_passive_dns()
+    audit.log('administration', current_user.get_user_id(), 'passive_dns', 'disable')
     return redirect(url_for('settings_b.passive_dns'))
 
 @settings_b.route("/settings/passivedns/edit", methods=['GET', 'POST'])
@@ -827,6 +926,7 @@ def passive_dns_edit():
         if res[1] != 200:
             return create_json_response(res[0], res[1])
         else:
+            audit.log('administration', current_user.get_user_id(), 'passive_dns', 'edit')
             return redirect(url_for('settings_b.passive_dns'))
     else:
         meta = passivedns.get_passive_dns_meta()
@@ -846,6 +946,7 @@ def passive_ssh():
 @login_admin
 def passive_ssh_enable():
     SSHKeys.enable_passive_ssh()
+    audit.log('administration', current_user.get_user_id(), 'passive_ssh', 'enable')
     return redirect(url_for('settings_b.passive_ssh'))
 
 @settings_b.route("/settings/passivessh/disable", methods=['GET'])
@@ -853,6 +954,7 @@ def passive_ssh_enable():
 @login_admin
 def passive_ssh_disable():
     SSHKeys.disable_passive_ssh()
+    audit.log('administration', current_user.get_user_id(), 'passive_ssh', 'disable')
     return redirect(url_for('settings_b.passive_ssh'))
 
 @settings_b.route("/settings/passivessh/edit", methods=['GET', 'POST'])
@@ -867,6 +969,7 @@ def passive_ssh_edit():
         if res[1] != 200:
             return create_json_response(res[0], res[1])
         else:
+            audit.log('administration', current_user.get_user_id(), 'passive_ssh', 'edit')
             return redirect(url_for('settings_b.passive_ssh'))
     else:
         meta = SSHKeys.get_passive_ssh_meta()

@@ -225,6 +225,8 @@ function launching_scripts {
     sleep 0.1
     ##-- SYNC --##
 
+    # The publisher exits immediately when disabled. Keep failures visible in screen.
+    screen -S "Script_AIL" -X screen -t "AuditPublisher" bash -c "cd ${AIL_BIN}/core; ${ENV_PY} ./AuditPublisher.py || read x"
     screen -S "Script_AIL" -X screen -t "ZMQImporter" bash -c "cd ${AIL_BIN}/importer; ${ENV_PY} ./ZMQImporter.py; read x"
     sleep 0.1
     screen -S "Script_AIL" -X screen -t "FeederImporter" bash -c "cd ${AIL_BIN}/importer; ${ENV_PY} ./FeederImporter.py; read x"
@@ -551,6 +553,7 @@ function _set_kvrocks_namespace() {
 function set_kvrocks_namespaces() {
   require_valkey_binary valkey-cli
   if checking_servers 6383; then
+    _set_kvrocks_namespace "audit" "ail_audit"
     _set_kvrocks_namespace "cor"  "ail_correls"
     _set_kvrocks_namespace "obj"  "ail_objs"
     _set_kvrocks_namespace "isim" "ail_image_similarity"
@@ -606,7 +609,7 @@ function launch_tests() {
   echo -e $GREEN"\t* Flask:   $isflasked"$DEFAULT
   echo -e ""
   echo -e ""
-  python3 -m nose2 --start-dir $tests_dir --coverage $bin_dir --with-coverage test_valkey test_api test_modules test_api_crawler
+  python3 -m nose2 --start-dir $tests_dir --coverage $bin_dir --with-coverage test_valkey test_api test_modules test_api_crawler test_ail_audit
   exit $?
 }
 

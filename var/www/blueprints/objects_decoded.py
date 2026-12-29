@@ -6,7 +6,7 @@
 import os
 import sys
 from flask import render_template, jsonify, request, Blueprint, redirect, url_for, abort, send_file
-from flask_login import login_required
+from flask_login import login_required, current_user
 
 # Import Role_Manager
 from Role_Manager import login_read_only
@@ -15,6 +15,7 @@ sys.path.append(os.environ['AIL_BIN'])
 ##################################
 # Import Project packages
 ##################################
+from lib import ail_audit as audit
 from lib.objects import Decodeds
 from packages import Date
 
@@ -63,6 +64,7 @@ def decodeds_dashboard():
 @login_read_only
 def decodeds_search():
     decoded_id = request.form.get('object_id')
+    audit.search(current_user.get_user_id(), 'decoded', decoded_id)
     return redirect(url_for('correlation.show_correlation', type='decoded', id=decoded_id))
 
 @objects_decoded.route("/objects/decoded/download")
@@ -77,7 +79,9 @@ def decoded_download():
     if decoded.exists():
         filename = f'{decoded.id}.zip'
         zip_content = decoded.get_zip_content()
-        return send_file(zip_content, download_name=filename, as_attachment=True)
+        response = send_file(zip_content, download_name=filename, as_attachment=True)
+        audit.log('analyst', current_user.get_user_id(), 'object', 'export', decoded.get_global_id(), data={'format': 'zip'})
+        return response
     else:
         abort(404)
 
@@ -93,6 +97,7 @@ def send_to_vt():
     decoded = Decodeds.Decoded(obj_id)
     if decoded.exists():
         decoded.send_to_vt()
+        audit.log('analyst', current_user.get_user_id(), 'object', 'export', decoded.get_global_id(), data={'format': 'virustotal'})
         return jsonify(decoded.get_meta_vt())
     else:
         abort(404)

@@ -465,25 +465,11 @@ def api_detect_language(obj_type, subtype, obj_id):
     lang = obj.detect_language()
     return {"language": lang}, 200
 
-def api_manually_translate(obj_type, subtype, obj_id, source, translation_target, translation):
+def api_manually_translate(obj_type, subtype, obj_id, source, translation_target, translation, *, user_id=None):
     obj = get_object(obj_type, subtype, obj_id)
     if not obj.exists():
         return {"status": "error", "reason": "Unknown obj"}, 404
-    if translation:
-        if len(translation) > 200000: # TODO REVIEW LIMIT
-            return {"status": "error", "reason": "Max Size reached"}, 400
-    all_languages = Language.get_translation_languages()
-    if source not in all_languages:
-        return {"status": "error", "reason": "Unknown source Language"}, 400
-    obj_language = obj.get_language()
-    if obj_language != source:
-        obj.edit_language(obj_language, source)
-    if translation:
-        if translation_target not in all_languages:
-            return {"status": "error", "reason": "Unknown target Language"}, 400
-        obj.set_translation(translation_target, translation)
-    # TODO SANITYZE translation
-    return None, 200
+    return Language.api_save_manual_translation(obj, source, translation_target, translation, Language.get_translation_languages, user_id=user_id)
 
 #### OBJ FILTERS ####
 

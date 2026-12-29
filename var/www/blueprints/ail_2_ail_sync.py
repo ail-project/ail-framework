@@ -10,7 +10,7 @@ import sys
 import json
 
 from flask import Flask, render_template, jsonify, request, Blueprint, redirect, url_for, Response, make_response
-from flask_login import login_required
+from flask_login import login_required, current_user
 
 sys.path.append('modules')
 import Flask_config
@@ -23,6 +23,7 @@ sys.path.append(os.environ['AIL_BIN'])
 # Import Project packages
 ##################################
 from core import ail_2_ail
+from lib import ail_audit as audit
 from lib import item_basic
 from lib import Tag
 from lib import Tracker
@@ -113,6 +114,7 @@ def ail_server_client_kill():
     res = ail_2_ail.api_kill_server_connected_clients(input_dict)
     if res[1] != 200:
         return create_json_response(res[0], res[1])
+    audit.log('administration', current_user.get_user_id(), 'ail_server', 'disconnect_clients', ail_uuid)
     return redirect(url_for('ail_2_ail_sync.ail_2_ail_dashboard'))
 
 @ail_2_ail_sync.route('/settings/ail_2_ail/server/sync_client/kill', methods=['GET'])
@@ -124,6 +126,7 @@ def ail_server_sync_client_kill():
     res = ail_2_ail.api_kill_sync_client(input_dict)
     if res[1] != 200:
         return create_json_response(res[0], res[1])
+    audit.log('administration', current_user.get_user_id(), 'ail_server', 'stop_sync', ail_uuid)
     return redirect(url_for('ail_2_ail_sync.ail_2_ail_dashboard'))
 
 @ail_2_ail_sync.route('/settings/ail_2_ail/server/sync_client/relaunch', methods=['GET'])
@@ -135,6 +138,7 @@ def ail_server_sync_client_relaunch():
     res = ail_2_ail.api_relaunch_sync_client(input_dict)
     if res[1] != 200:
         return create_json_response(res[0], res[1])
+    audit.log('administration', current_user.get_user_id(), 'ail_server', 'restart_sync', ail_uuid)
     return redirect(url_for('ail_2_ail_sync.ail_2_ail_dashboard'))
 
 @ail_2_ail_sync.route('/settings/ail_2_ail/server/sync_client/launch', methods=['GET'])
@@ -146,6 +150,7 @@ def ail_server_sync_client_launch():
     res = ail_2_ail.api_launch_sync_client(input_dict)
     if res[1] != 200:
         return create_json_response(res[0], res[1])
+    audit.log('administration', current_user.get_user_id(), 'ail_server', 'start_sync', ail_uuid)
     return redirect(url_for('ail_2_ail_sync.ail_2_ail_dashboard'))
 
 @ail_2_ail_sync.route('/settings/ail_2_ail/server/add', methods=['GET', 'POST'])
@@ -171,6 +176,7 @@ def ail_server_add():
         if res[1] != 200:
             return create_json_response(res[0], res[1])
 
+        audit.log('administration', current_user.get_user_id(), 'ail_server', 'create', res[0], new={'pull': bool(pull), 'push': bool(push)})
         return redirect(url_for('ail_2_ail_sync.ail_server_view', uuid=res[0]))
     else:
 
@@ -198,6 +204,8 @@ def ail_server_edit():
                         "key": ail_key,
                         "pull": pull, "push": push}
         res = ail_2_ail.api_edit_ail_instance(input_dict)
+        if res[1] == 200:
+            audit.log('administration', current_user.get_user_id(), 'ail_server', 'edit', res[0], new={'pull': bool(pull), 'push': bool(push)})
         return redirect(url_for('ail_2_ail_sync.ail_server_view', uuid=res[0]))
     else:
         server_metadata = ail_2_ail.get_ail_instance_metadata(ail_uuid)
@@ -213,6 +221,7 @@ def ail_server_delete():
     res = ail_2_ail.api_delete_ail_instance(input_dict)
     if res[1] != 200:
         return create_json_response(res[0], res[1])
+    audit.log('administration', current_user.get_user_id(), 'ail_server', 'delete', ail_uuid)
     return redirect(url_for('ail_2_ail_sync.ail_servers'))
 
 @ail_2_ail_sync.route('/settings/ail_2_ail/server/sync_queues', methods=['GET'])
@@ -237,6 +246,7 @@ def ail_server_sync_queues_register():
     res = ail_2_ail.api_register_ail_to_sync_queue(input_dict)
     if res[1] != 200:
         return create_json_response(res[0], res[1])
+    audit.log('administration', current_user.get_user_id(), 'sync_queue', 'register', queue_uuid, data={'ail_uuid': ail_uuid})
     return redirect(url_for('ail_2_ail_sync.ail_server_view', uuid=ail_uuid))
 
 @ail_2_ail_sync.route('/settings/ail_2_ail/server/sync_queues/unregister', methods=['GET'])
@@ -250,6 +260,7 @@ def ail_server_sync_queues_unregister():
     res = ail_2_ail.api_unregister_ail_to_sync_queue(input_dict)
     if res[1] != 200:
         return create_json_response(res[0], res[1])
+    audit.log('administration', current_user.get_user_id(), 'sync_queue', 'unregister', queue_uuid, data={'ail_uuid': ail_uuid})
     return redirect(url_for('ail_2_ail_sync.ail_server_view', uuid=ail_uuid))
 
 ####################
@@ -309,6 +320,7 @@ def sync_queue_add():
         if res[1] != 200:
             return create_json_response(res[0], res[1])
 
+        audit.log('administration', current_user.get_user_id(), 'sync_queue', 'create', res[0], data={'tag_count': len(tags)})
         return redirect(url_for('ail_2_ail_sync.sync_queue_view', uuid=res[0]))
     else:
         return render_template("add_sync_queue.html", tags_selector_data=Tag.get_tags_selector_data())
@@ -349,6 +361,7 @@ def sync_queue_edit():
         if res[1] != 200:
             return create_json_response(res[0], res[1])
 
+        audit.log('administration', current_user.get_user_id(), 'sync_queue', 'edit', res[0], data={'tag_count': len(tags)})
         return redirect(url_for('ail_2_ail_sync.sync_queue_view', uuid=res[0]))
     else:
         queue_uuid = request.args.get('uuid')
@@ -370,6 +383,7 @@ def sync_queue_delete():
     res = ail_2_ail.api_delete_sync_queue(input_dict)
     if res[1] != 200:
         return create_json_response(res[0], res[1])
+    audit.log('administration', current_user.get_user_id(), 'sync_queue', 'delete', queue_uuid)
     return redirect(url_for('ail_2_ail_sync.sync_queues'))
 
 #### JSON ####

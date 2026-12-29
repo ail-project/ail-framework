@@ -26,6 +26,7 @@ sys.path.append(os.environ['AIL_BIN'])
 ##################################
 # Import Project packages
 ##################################
+from lib import ail_audit as audit
 from lib import ail_core
 from lib.ConfigLoader import ConfigLoader
 from lib.objects import ail_objects
@@ -298,7 +299,7 @@ def show_tracker():
     if meta['filters']:
         meta['filters'] = json.dumps(meta['filters'], indent=4)
 
-    return render_template("tracker_show.html", meta=meta,
+    return render_template("tracker_show.html", audit_target=('tracker', tracker.uuid), meta=meta,
                             blocklist_content=tracker.get_blocklist_content(),
                             rule_content=yara_rule_content,
                             typo_squatting=typo_squatting,
@@ -374,6 +375,7 @@ def tracker_export_markdown():
 
     response = Response(markdown_document, mimetype='text/markdown')
     response.headers['Content-Disposition'] = f'attachment; filename="{filename}"'
+    audit.log('analyst', user_id, 'tracker', 'export', tracker_uuid, data={'format': 'markdown', 'count': len(exported_objects)})
     return response
 
 @hunters.route("/tracker/show/stats/year", methods=['GET'])
@@ -560,7 +562,7 @@ def tracker_edit():
         tags_selector_data['taxonomies_tags'] = taxonomies_tags
         tags_selector_data['galaxies_tags'] = galaxies_tags
         dict_tracker['tags'] = custom_tags
-        return render_template("tracker_add.html",
+        return render_template("tracker_add.html", audit_target=('tracker', tracker.uuid),
                                dict_tracker=dict_tracker,
                                all_sources=item_basic.get_all_items_sources(r_list=True),
                                forums=_get_forum_filter_choices(),
@@ -587,7 +589,7 @@ def tracker_status():
     tracker_uuid = request.form.get('uuid')
     res = Tracker.api_set_tracker_enabled(
         {'uuid': tracker_uuid, 'enabled': request.form.get('enabled')},
-        current_user.get_role()
+        current_user.get_role(), user_id=current_user.get_user_id()
     )
     if res[1] != 200:
         return create_json_response(res[0], res[1])
@@ -770,7 +772,7 @@ def tracker_objects():
 
     meta['date'] = Date.get_current_utc_full_time()
 
-    return render_template("messages_report.html", meta=meta, yara_rule_content=yara_rule_content,
+    return render_template("messages_report.html", audit_target=('tracker', tracker.uuid), meta=meta, yara_rule_content=yara_rule_content,
                            # ollama_enabled=images_engine.is_ollama_enabled(),
                            chats=chats, messages=messages, bootstrap_label=bootstrap_label)
 
@@ -851,7 +853,7 @@ def retro_hunt_show_task():
             obj_meta['tracker_status'] = retro_hunt.get_obj_status(obj_meta['gid'])
             dict_task['objs'].append(obj_meta)
 
-    return render_template("show_retro_hunt.html", dict_task=dict_task,
+    return render_template("show_retro_hunt.html", audit_target=('retro_hunt', retro_hunt.uuid), dict_task=dict_task,
                            can_edit=can_edit,
                            dict_page=dict_page,
                            match_status=match_status,
@@ -917,6 +919,7 @@ def retro_hunt_export_markdown():
 
     response = Response(markdown_document, mimetype='text/markdown')
     response.headers['Content-Disposition'] = f'attachment; filename="{filename}"'
+    audit.log('analyst', user_id, 'retro_hunt', 'export', task_uuid, data={'format': 'markdown', 'count': len(exported_objects)})
     return response
 
 @hunters.route('/retro_hunt/add', methods=['GET', 'POST'])
@@ -1090,7 +1093,7 @@ def retro_hunt_resume_task():
 @login_admin
 def retro_hunt_delete_task():
     user_org = current_user.get_org()
-    user_id = current_user.get_id()
+    user_id = current_user.get_user_id()
     user_role = current_user.get_role()
     task_uuid = request.args.get('uuid', None)
     res = Tracker.api_delete_retro_hunt_task(user_org, user_id, user_role, task_uuid)
@@ -1137,7 +1140,7 @@ def retro_hunt_objects_report():
     #       - Filter duplicates messages
     #       - numbers of messages by chats
 
-    return render_template("messages_report.html", meta=meta, yara_rule_content=yara_rule_content,
+    return render_template("messages_report.html", audit_target=('retro_hunt', retro_hunt.uuid), meta=meta, yara_rule_content=yara_rule_content,
                            chats=chats, messages=messages, bootstrap_label=bootstrap_label, force_full_image=True)
 
 

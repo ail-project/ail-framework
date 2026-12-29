@@ -7,7 +7,7 @@ import os
 import sys
 
 from flask import jsonify, request, Blueprint, redirect, abort
-from flask_login import login_required
+from flask_login import login_required, current_user
 
 # Import Role_Manager
 from Role_Manager import login_read_only
@@ -16,6 +16,7 @@ sys.path.append(os.environ['AIL_BIN'])
 ##################################
 # Import Project packages
 ##################################
+from lib import ail_audit as audit
 from lib.objects import Cves
 
 from blueprints.objects_browse import browse_objects
@@ -47,6 +48,7 @@ def objects_cve_search():
     if not cve.exists():
         abort(404)
     else:
+        audit.search(current_user.get_user_id(), 'cve', to_search, count=1)
         return redirect(cve.get_link(flask_context=True))
 
 @objects_cve.route("/objects/cve/graphline/json", methods=['GET'])

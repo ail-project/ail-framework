@@ -10,7 +10,7 @@ import sys
 import json
 
 from flask import Flask, render_template, jsonify, request, Blueprint, redirect, url_for, Response, abort
-from flask_login import login_required
+from flask_login import current_user, login_required
 
 # Import Role_Manager
 from Role_Manager import login_admin, login_user_no_api, login_read_only
@@ -49,15 +49,14 @@ def translate_object():
     if target == "Don't Translate":
         target = None
 
-    resp = ail_objects.api_manually_translate(obj_type, subtype, obj_id, source, target, translation)
+    resp = ail_objects.api_manually_translate(obj_type, subtype, obj_id, source, target, translation, user_id=current_user.get_user_id())
     if resp[1] != 200:
         return create_json_response(resp[0], resp[1])
-    else:
-        if request.referrer:
-            return redirect(request.referrer)
-        else:
-            if obj_type == 'ocr':
-                return redirect(url_for('objects_ocr.object_ocr', id=obj_id, target=target))  # TODO change to support all objects
+    if request.referrer:
+        return redirect(request.referrer)
+    if obj_type == 'ocr':
+        return redirect(url_for('objects_ocr.object_ocr', id=obj_id, target=target))
+    return redirect(ail_objects.get_object(obj_type, subtype, obj_id).get_link(flask_context=True))
 
 @languages_ui.route("/languages/object/detect/language", methods=['GET'])
 @login_required

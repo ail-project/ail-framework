@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Audit Logs - AIL Settings</title>
+    <link rel="icon" href="{{ url_for('static', filename='image/ail-icon.png') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/bootstrap4.min.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/font-awesome.min.css') }}">
+    <script src="{{ url_for('static', filename='js/jquery.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/popper.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/bootstrap4.min.js') }}"></script>
+    <style>
+        #core_content { color: #233346; padding: 1.4rem; }
+        .audit-line { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+        .audit-heading { font-size: 1.65rem; font-weight: 600; margin-bottom: .15rem; }
+        .audit-status, .audit-results { font-size: .88rem; color: #566578; }
+        .audit-panel { border: 1px solid #dce2e9; border-radius: .5rem; background: white; }
+        .audit-config { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .9rem; }
+        .audit-config dd { margin: .15rem 0 0; font-size: .9rem; }
+        .audit-form { background: #f7f9fc; padding: 1rem; }
+        .audit-inputs { display: grid; grid-template-columns: 1.4fr 1fr 1fr .8fr auto; gap: .8rem; align-items: end; }
+        .audit-extra { grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid #dee5ee; padding-top: .9rem; margin-top: .9rem; }
+        .audit-wide { grid-column: span 2; }
+        .audit-form label, .audit-config dt { display: block; font-size: .82rem; font-weight: 600; color: #405269; margin-bottom: .3rem; }
+        .audit-form .form-control { font-size: .88rem; min-width: 0; height: 2.2rem; }
+        .audit-form .btn { min-height: 2.2rem; }
+        #audit-expand[aria-expanded=true] .fa-chevron-down { transform: rotate(180deg); }
+        .audit-table { table-layout: fixed; min-width: 970px; font-size: .86rem; }
+        .audit-table th { background: #f3f6fa; font-weight: 600; color: #46596f; border-top: none; }
+        .audit-table td, .audit-table th { vertical-align: middle; padding: .68rem .75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .audit-table tbody tr { cursor: pointer; }
+        .audit-table tbody tr:hover, .audit-table tr:focus-within { background: #f2f7fc; }
+        .audit-table a { color: #065cb1; }
+        .audit-time { font-variant-numeric: tabular-nums; }
+        .audit-time small { display: block; color: #58677a; font-size: .76rem; }
+        .audit-action { display: inline-block; font-weight: 600; font-size: .79rem; padding: .18rem .48rem; border-radius: .35rem; background: #ecf1f6; color: #425570; }
+        .audit-success { background: #dff5e9; color: #106743; }
+        .audit-danger { background: #ffe6e6; color: #a5242e; }
+        .audit-change { background: #fff0cf; color: #875000; }
+        .audit-read { background: #e4f0ff; color: #19589c; }
+        .audit-open { color: #5e738b; }
+        .audit-details { font-size: .9rem; overflow-wrap: anywhere; }
+        .audit-meta { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: .45rem; }
+        .audit-meta strong, .audit-changes th { color: #46596f; font-weight: 600; }
+        .audit-meta code { color: #045aa7; font-size: inherit; }
+        .audit-changes { table-layout: fixed; }
+        .audit-changes th:first-child { width: 23%; }
+        .audit-old { background: #fff0ef; }
+        .audit-new { background: #e6f7ed; }
+        .audit-details pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; font-size: .82rem; }
+        .audit-json { background: #f1f5f9; border-radius: .35rem; padding: .85rem; }
+        .audit-details summary { color: #095bad; font-weight: 600; cursor: pointer; }
+        @media (max-width: 1199px) {
+            .audit-inputs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .audit-controls { grid-column: 1 / -1; }
+        }
+        @media (max-width: 991px) {
+            .audit-table { min-width: 0; display: block; }
+            .audit-table thead { position: absolute; clip: rect(0,0,0,0); }
+            .audit-table tbody { display: block; }
+            .audit-table tr { display: grid; grid-template-columns: 1fr 1fr 1.5rem; gap: .45rem; padding: .8rem; align-items: center; }
+            .audit-table tr + tr { border-top: 1px solid #dee5ee; }
+            .audit-table td { min-width: 0; padding: 0; border: 0; }
+            .audit-table .audit-time { grid-area: 1 / 1; }
+            .audit-table td:nth-child(6) { grid-area: 1 / 2; }
+            .audit-table td:last-child { grid-area: 1 / 3; }
+            .audit-table td:nth-child(2) { grid-area: 2 / 1 / 3 / 3; }
+            .audit-table td:nth-child(3) { grid-area: 3 / 1; color: #566578; }
+            .audit-table td:nth-child(4) { grid-area: 3 / 2; color: #566578; }
+            .audit-table td:nth-child(5) { grid-area: 4 / 1; }
+            .audit-table td:nth-child(7) { grid-area: 4 / 2 / 5 / 4; }
+        }
+        @media (max-width: 575px) {
+            #core_content { padding: .85rem; }
+            .audit-inputs { grid-template-columns: minmax(0, 1fr); }
+            .audit-wide { grid-column: auto; }
+            .audit-meta { grid-template-columns: 7rem minmax(0, 1fr); }
+        }
+    </style>
+</head>
+<body>
+{% include 'nav_bar.html' %}
+{% set models = '
+    ail_server audit_log auto_push chat_instance chat_monitoring_request cookiejar crawler_blacklist
+    crawler_captures crawler_filter crawler_limit crawler_schedule crawler_task d4_passive_dns endpoint
+    flowintel_connection forum forum_account forum_crawl_queue forum_crawler galaxy interactive_capture
+    investigation lacus meilisearch meilisearch_index misp_connection misp_export misp_module
+    misp_modules object organisation passive_dns passive_ssh retro_hunt rulezet_connection search
+    submission sync_queue taxonomy tracker translation_task user
+'.split() %}
+{% set actions = '
+    access_denied add add_cookie add_object add_tags cancel cancel_enqueued_tasks change_password close confirm_tag
+    create delete delete_all delete_banner delete_cookie delete_correlations delete_local_storage disable disable_2fa disconnect_clients
+    done edit edit_banner edit_cookie edit_language edit_preferred_language enable enable_2fa enable_tags enqueue export extract_markdown finish force_logout
+    force_logout_all import inflight_purge inflight_requeue inflight_resend interactive_cookiejar list
+    login login_failed logout object_status pause prioritize_item purge purge_failed_login
+    purge_otp_timeout query reactivate regenerate_api_key register reject remove_item remove_object
+    remove_entry remove_tag reset_2fa reset_password restart_sync resume save schedule search set_browser_state
+    setup_2fa start start_sync stop_sync tag_correlations translate unregister view view_hotp
+'.split() %}
+{% set expanded = filters.get('from') or filters.get('to') or filters.get('org_uuid') or filters.get('ip') or filters.get('model_id') or filters.get('object_gid') %}
+{% macro select_filter(key, label, options) %}
+    <div>
+        <label for="audit-{{ key }}">{{ label }}</label>
+        <select class="form-control form-control-sm" id="audit-{{ key }}" name="{{ key }}">
+            <option value="">All {{ label|lower }}s</option>
+            {% for option in options %}
+                <option value="{{ option }}" {% if filters.get(key) == option %}selected{% endif %}>{{ option|upper if key == 'request_type' else option|replace('_', ' ')|capitalize }}</option>
+            {% endfor %}
+        </select>
+    </div>
+{% endmacro %}
+{% macro text_filter(key, label, placeholder, suggestions='', type='text') %}
+    <div class="{{ 'audit-wide' if key in ['model_id', 'object_gid'] }}">
+        <label for="audit-{{ key }}">{{ label }}</label>
+        <input class="form-control form-control-sm" type="{{ type }}" id="audit-{{ key }}" name="{{ key }}" value="{{ filters.get(key, '') }}"
+               placeholder="{{ placeholder }}" {% if suggestions %}list="{{ suggestions }}"{% endif %}>
+    </div>
+{% endmacro %}
+{% macro target(event) %}
+    {% set id = event.get('model_id') %}
+    {% set model = event.model %}
+    {% if model == 'submission' and id %}
+        <a href="{{ url_for('submit.result', job_id=id) }}">{{ id }}</a>
+    {% elif model in ('object', 'forum', 'forum_crawler', 'forum_crawl_queue') and id and event.action != 'delete' %}
+        <a href="{{ url_for('investigations_b.get_object_gid', gid=id) }}">{{ id }}</a>
+    {% elif model == 'user' and id in users %}
+        <a href="{{ url_for('settings_b.user_view', user_id=id) }}">{{ id }}</a>
+    {% elif model == 'organisation' and id in orgs %}
+        <a href="{{ url_for('settings_b.organisation', uuid=id) }}">{{ orgs[id] }}</a>
+    {% elif model in ('tracker', 'investigation', 'retro_hunt') and id and event.action != 'delete' %}
+        {% set endpoint = {'tracker':'hunters.show_tracker', 'investigation':'investigations_b.show_investigation', 'retro_hunt':'hunters.retro_hunt_show_task'} %}
+        <a href="{{ url_for(endpoint[model], uuid=id) }}">{{ id }}</a>
+    {% else %}
+        {{ id if id is not none else '—' }}
+    {% endif %}
+{% endmacro %}
+<main class="container-fluid" id="core_content">
+    <header class="audit-line justify-content-between mb-3">
+        <div>
+            <h1 class="audit-heading">Audit Logs</h1>
+            <div class="audit-status audit-line">
+                <span><i aria-hidden="true" class="fas fa-circle fa-xs mr-1 {{ 'text-success' if audit_settings.enabled else 'text-secondary' }}"></i>
+                    {{ 'Logging enabled' if audit_settings.enabled else 'Logging disabled' }}</span>
+                {% if page %}<span class="border-left pl-2">{{ '{:,}'.format(page.count) }} retained event{{ 's' if page.count != 1 }}</span>{% endif %}
+            </div>
+        </div>
+        <div class="audit-line">
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-toggle="collapse" data-target="#audit-config" aria-controls="audit-config" aria-expanded="false">
+                <i aria-hidden="true" class="fas fa-sliders-h mr-1"></i> Configuration
+            </button>
+            <button class="btn btn-sm btn-outline-primary" type="submit" form="audit-query">
+                <i aria-hidden="true" class="fas fa-sync-alt mr-1"></i> Refresh
+            </button>
+        </div>
+    </header>
+    <div class="collapse" id="audit-config">
+        <section class="audit-panel mb-3 p-3">
+            <h2 class="h6 mb-3">Audit configuration <small class="text-muted ml-1">Read only</small></h2>
+            <dl class="audit-config mb-0">
+                {% for name, enabled in audit_settings.categories.items() %}
+                    <div><dt>{{ name|capitalize }}</dt><dd>{{ 'Enabled' if enabled else 'Disabled' }}</dd></div>
+                {% endfor %}
+                <div><dt>Analyst activity</dt><dd>{{ ['Off', 'Metadata', 'Detailed'][audit_settings.level] }}</dd></div>
+                <div><dt>Retention</dt><dd>{% if audit_settings.retention %}{{ audit_settings.retention }} day{{ 's' if audit_settings.retention != 1 }}{% else %}Indefinite{% endif %}</dd></div>
+                <div><dt>ZeroMQ publishing</dt><dd>{{ 'Enabled' if audit_settings.zmq else 'Disabled' }}</dd></div>
+            </dl>
+        </section>
+    </div>
+    {% if not audit_settings.enabled or not audit_settings.categories.administration %}
+        <div class="alert alert-warning">Administration logging is off. Reads of this audit history will not be recorded.</div>
+    {% endif %}
+    <form method="post" action="{{ url_for('settings_b.audit_logs') }}" class="audit-form audit-panel" id="audit-query" autocomplete="off">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <div class="audit-inputs">
+            {{ text_filter('user_id', 'User', 'All users', 'audit-users') }}
+            {{ select_filter('model', 'Model', models) }}
+            {{ select_filter('action', 'Action', actions) }}
+            {{ select_filter('request_type', 'Request', ['web', 'api', 'cli']) }}
+            <div class="audit-line audit-controls">
+                <button class="btn btn-sm btn-outline-secondary" type="button" id="audit-expand" data-toggle="collapse" data-target="#audit-more"
+                        aria-controls="audit-more" aria-expanded="{{ 'true' if expanded else 'false' }}">
+                    More filters <i aria-hidden="true" class="fas fa-chevron-down fa-xs ml-1"></i>
+                </button>
+                <button class="btn btn-sm btn-primary px-3" type="submit"><i aria-hidden="true" class="fas fa-search mr-1"></i> Search</button>
+            </div>
+        </div>
+        <div class="collapse {{ 'show' if expanded }}" id="audit-more">
+            <div class="audit-inputs audit-extra">
+                {{ text_filter('from', 'From (UTC)', '', type='datetime-local') }}
+                {{ text_filter('to', 'Through (UTC)', '', type='datetime-local') }}
+                {{ text_filter('org_uuid', 'Organisation', 'Choose or enter a UUID', 'audit-orgs') }}
+                {{ text_filter('ip', 'IP address', 'IPv4 or IPv6') }}
+                {{ text_filter('model_id', 'Model ID', 'Exact target identifier') }}
+                {{ text_filter('object_gid', 'Object global ID', 'type:subtype:id') }}
+            </div>
+        </div>
+        <datalist id="audit-users">
+            {% for user in users %}<option value="{{ user }}"></option>{% endfor %}
+        </datalist>
+        <datalist id="audit-orgs">
+            {% for uuid, name in orgs.items() %}<option value="{{ uuid }}">{{ name }}</option>{% endfor %}
+        </datalist>
+    </form>
+    <div class="audit-line audit-results justify-content-between my-3">
+        {% if page %}
+            <span>
+                {% if filters %}
+                    <strong>{{ page.events|length }} {{ 'match' if page.events|length == 1 else 'matches' }}</strong>
+                    from {{ '{:,}'.format(page.examined) }} event{{ 's' if page.examined != 1 }} examined
+                {% else %}
+                    <strong>{{ page.events|length }} event{{ 's' if page.events|length != 1 }}</strong>
+                {% endif %}
+                &middot; Newest first
+            </span>
+        {% endif %}
+        <a href="{{ url_for('settings_b.audit_logs') }}"><i aria-hidden="true" class="fas fa-times mr-1"></i> Clear filters</a>
+    </div>
+    {% if error %}
+        <div class="alert alert-danger" role="alert">{{ error }}</div>
+    {% elif page %}
+        {% if page.skipped %}
+            <div class="alert alert-warning" role="alert">
+                Skipped {{ page.skipped }} unreadable audit event{{ 's' if page.skipped != 1 }}. See <code>logs/flask.log</code> for the affected stream IDs.
+            </div>
+        {% endif %}
+        {% if page.events %}
+            <div class="table-responsive audit-panel">
+                <table class="table audit-table mb-0" aria-label="Audit events, newest first">
+                    <thead><tr>
+                        <th style="width: 133px">Time (UTC) <i aria-hidden="true" class="fas fa-arrow-down fa-xs"></i></th>
+                        <th>User</th>
+                        <th style="width: 14%">IP address</th>
+                        <th style="width: 92px">Request</th>
+                        <th style="width: 14%">Model</th>
+                        <th style="width: 15%">Action</th>
+                        <th>Target</th>
+                        <th style="width: 46px"><span class="sr-only">Details</span></th>
+                    </tr></thead>
+                    <tbody>
+                    {% for event in page.events %}
+                        {% set action = event.action %}
+                        {% set tone = 'success' if action in ('login','create','add','enable','add_object','resume','start') else
+                                      'danger' if action in ('delete','disable','access_denied','login_failed','reject','remove_object','delete_all') else
+                                      'change' if action in ('edit','edit_language','edit_preferred_language','translate','pause','reset_password','change_password','force_logout','regenerate_api_key') else
+                                      'read' if action in ('view','list','search','query','export') else 'neutral' %}
+                        {% set time = audit_time(event.timestamp) %}
+                        <tr>
+                            <td class="audit-time" title="{{ event.id }}">{{ time[:10] }}<small>{{ time[11:] }}</small></td>
+                            <td title="{{ event.user_id }}">
+                                {% if event.user_id in users %}
+                                    <a href="{{ url_for('settings_b.user_view', user_id=event.user_id) }}">{{ event.user_id }}</a>
+                                {% else %}
+                                    {{ event.get('user_id', '—') }}
+                                {% endif %}
+                            </td>
+                            <td title="{{ event.ip }}">{{ event.get('ip', '—') }}</td>
+                            <td>{{ event.get('request_type', '—')|upper }}</td>
+                            <td title="{{ event.model }}">{{ event.model|replace('_', ' ')|capitalize }}</td>
+                            <td title="{{ action }}"><span class="audit-action audit-{{ tone }}">{{ action|replace('_', ' ')|capitalize }}</span></td>
+                            <td title="{{ event.model_id }}">{{ target(event) }}</td>
+                            <td class="text-center">
+                                <button type="button" class="btn btn-link audit-open p-0" data-url="{{ url_for('settings_b.audit_event', event_id=event.id) }}"
+                                        aria-label="View event {{ event.id }}" title="View details"><i aria-hidden="true" class="fas fa-chevron-right"></i></button>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <div class="audit-panel p-5 text-center">
+                <i aria-hidden="true" class="fas fa-history fa-2x text-muted mb-3"></i>
+                <h2 class="h5">{{ 'No matching events in this batch' if page.limit_reached or page.skipped else 'No matching events' if filters else 'No audit events yet' }}</h2>
+                {% if filters and not page.limit_reached %}<span class="text-muted">Try a wider date range or clear the filters.</span>{% endif %}
+            </div>
+        {% endif %}
+        <form method="post" action="{{ url_for('settings_b.audit_logs') }}" class="audit-line my-3 justify-content-between">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            {% if page.limit_reached %}
+                <span class="audit-results" role="status">Search paused after {{ '{:,}'.format(examine_limit) }} events.</span>
+            {% endif %}
+            <div class="audit-line ml-auto">
+                {% if cursors.newer %}
+                    <button type="submit" class="btn btn-sm btn-outline-secondary" name="cursor" value="{{ cursors.newer }}">
+                        <i aria-hidden="true" class="fas fa-chevron-left fa-xs mr-1"></i>
+                        {{ 'Continue searching newer events' if page.limit_reached and going_newer else 'Newer events' }}
+                    </button>
+                {% endif %}
+                {% if cursors.older %}
+                    <button type="submit" class="btn btn-sm btn-outline-primary" name="cursor" value="{{ cursors.older }}">
+                        {{ 'Continue searching older events' if page.limit_reached and not going_newer else 'Older events' }}
+                        <i aria-hidden="true" class="fas fa-chevron-right fa-xs ml-1"></i>
+                    </button>
+                {% endif %}
+            </div>
+        </form>
+    {% endif %}
+</main>
+<div class="modal fade" id="audit-modal" tabindex="-1" role="dialog" aria-labelledby="audit-title" aria-hidden="true">
+    <div class="modal-dialog modal-lg" role="document">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title h5" id="audit-title">Event details</h2>
+                <button class="close" type="button" data-dismiss="modal" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal-body audit-details" aria-live="polite"></div>
+        </div>
+    </div>
+</div>
+<script>
+    $('#page-options').addClass('active');
+
+    const modal = $('#audit-modal');
+    const details = document.querySelector('.audit-details');
+    let activeButton;
+    let controller;
+    modal.on('hidden.bs.modal', function () {
+        controller.abort();
+        details.replaceChildren();
+        activeButton.focus();
+    });
+    $('.audit-table tbody tr').on('click', async function (event) {
+        if (event.target.closest('a') || (!event.target.closest('button') && window.getSelection().toString())) {
+            return;
+        }
+        activeButton = this.querySelector('.audit-open');
+        controller = new AbortController();
+        const signal = controller.signal;
+        details.textContent = 'Loading event…';
+        modal.modal('show');
+        try {
+            const response = await fetch(activeButton.dataset.url, {signal, redirect: 'error'});
+            if (!response.ok) {
+                details.textContent = response.status === 404 ? 'This event is no longer available.' : 'Unable to load this event.';
+                return;
+            }
+            details.innerHTML = await response.text();
+        } catch (error) {
+            if (!signal.aborted) {
+                details.textContent = 'Unable to load this event. Check your session and try again.';
+            }
+        }
+    });
+</script>
+</body>
+</html>

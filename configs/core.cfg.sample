@@ -46,6 +46,25 @@ ail_logs_syslog_facility =
 # ['DEBUG', 'INFO', 'NOTICE', 'WARNING', 'ERROR', 'CRITICAL']
 ail_logs_syslog_level =
 
+[Audit]
+enabled = True
+authentication = True
+administration = True
+# 0 = off, 1 = metadata, 2 = detailed changes and search terms
+analyst_activity = 0
+# Authenticated web page views, independent of analyst_activity
+navigation = False
+# 0 keeps the audit history indefinitely
+retention_days = 0
+# Comma-separated proxy IPs or CIDRs trusted to supply X-Forwarded-For for audit events.
+# Leave empty to record the direct connection address.
+trusted_proxies =
+
+# Live audit events on the ail_json_audit topic. This socket has no authentication or encryption.
+[Audit_ZMQ]
+enabled = False
+bind = tcp://127.0.0.1:5557
+
 ##### Notifications ######
 [Notifications]
 ail_domain = https://localhost:7000
@@ -212,6 +231,11 @@ db = 1
 host = localhost
 port = 6383
 password = ail
+
+[Kvrocks_Audit]
+host = localhost
+port = 6383
+password = ail_audit
 
 [Kvrocks_Duplicates]
 host = localhost

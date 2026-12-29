@@ -35,6 +35,69 @@ Example:
 curl --header "Authorization: YOUR_API_KEY" --header "Content-Type: application/json" https://AIL_URL/
 ~~~~
 
+## Audit log
+
+All three endpoints require an **admin API key** in `X-AIL-AUTH` or `Authorization`. A web session alone cannot authenticate a request. Responses include `Cache-Control: no-store`. Events cover the entire AIL instance and can contain sensitive analyst activity. See the [audit policy](../update/ail-audit.md#policy).
+
+### `GET /api/v1/audit/events`
+
+Read retained events in ascending Kvrocks stream ID order. Both query parameters are optional.
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `after` | `0-0` | Return only events strictly after this ID. Supply both decimal components, including the sequence number. |
+| `limit` | `100` | Maximum number of stream entries to examine, from 1 to 1000. |
+
+```sh
+curl -H "X-AIL-AUTH: $AIL_API_KEY" "$AIL_URL/api/v1/audit/events?after=1770000000123-0&limit=1"
+```
+
+```json
+{
+  "events": [
+    {
+      "id": "1770000000123-1",
+      "version": 1,
+      "timestamp": 1770000000123,
+      "ail_uuid": "6f31cf18-91c3-4fdb-a72a-2ef971fc1021",
+      "user_id": "analyst@example.org",
+      "ip": "192.0.2.42",
+      "request_type": "web",
+      "model": "user",
+      "action": "login",
+      "data": {"2fa": true}
+    }
+  ],
+  "next_cursor": "1770000000123-1",
+  "has_more": true
+}
+```
+
+Save `next_cursor` after processing the page and pass it as `after` on the next request. The cursor advances to the last entry examined. It stays unchanged when there are no entries to examine. `has_more` describes the stream at the start of this request, before recording the read.
+
+If an entry cannot be decoded, the response includes its stream ID in `skipped_ids` and returns the readable events. Report these gaps and save `next_cursor` even if `events` is empty. Continue while `has_more` is true. Separately, `"truncated": true` means Kvrocks reports that entries after the supplied cursor have already been removed.
+
+### `GET /api/v1/audit/event/<id>`
+
+Retrieve one event by its complete stream ID, for example `/api/v1/audit/event/1770000000123-1`. The response is the event object shown inside `events` above. A valid ID with no retained entry returns HTTP 404. Both read endpoints apply the same sensitive field filtering as the ZeroMQ publisher.
+
+### `GET /api/v1/audit/stats`
+
+Returns the instance UUID, retained event count and oldest and newest retained IDs. Both IDs are `null` for an empty stream.
+
+```json
+{
+  "ail_uuid": "6f31cf18-91c3-4fdb-a72a-2ef971fc1021",
+  "count": 1542538,
+  "first_id": "1760000000000-0",
+  "last_id": "1770000000123-2"
+}
+```
+
+### Audit API errors
+
+Invalid IDs, limits, repeated parameters or unsupported query parameters return HTTP 400. Missing credentials return HTTP 401 and authenticated non-admin users receive HTTP 403. A direct lookup of an unreadable event returns HTTP 500. An unavailable audit database returns HTTP 503. Keep the last successfully processed cursor when retrying a failed request.
+
 ## Item management
 
 ### Get item: `api/v1/get/item/default`<a name="get_item_default"></a>
@@ -756,7 +819,7 @@ curl https://127.0.0.1:7000/api/v1/get/cryptocurrency/bitcoin/item --header "Aut
 
 ## Tracker
 
-
+The three examples below describe legacy routes. The current REST blueprint does not register them. See [SkillAegis API coverage](ail-audit-validation.md#exercise-validation) for available checks and gaps.
 
 ### Add term tracker: `api/v1/add/tracker`<a name="add_tracker"></a>
 
@@ -906,7 +969,7 @@ curl https://127.0.0.1:7000/api/v1/delete/tracker --header "Authorization: iHc1_
 ```
 
 
-### Delete term tracker: `api/v1/get/tracker/item`<a name="get_tracker_item"></a>
+### Get tracked items: `api/v1/get/tracker/item`<a name="get_tracker_item"></a>
 
 #### Description
 Get tracked items by date-range

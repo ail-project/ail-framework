@@ -46,6 +46,7 @@ sys.path.append(os.environ['AIL_BIN'])
 ##################################
 from packages import git_status
 from packages import Date
+from lib import ail_audit as audit
 from lib import ail_orgs
 from lib.exceptions import OnionFilteringError
 from lib.ConfigLoader import ConfigLoader
@@ -3755,7 +3756,7 @@ def api_parse_task_dict_basic(data, user_id):
         data['urls'] = urls
     return data, 200
 
-def api_add_crawler_task(data, user_org, user_id=None, user_role=None):
+def api_add_crawler_task(data, user_org, user_id=None, user_role=None, *, request_type='web'):
     task, resp = api_parse_task_dict_basic(data, user_id)
     if resp != 200:
         return task, resp
@@ -3828,6 +3829,11 @@ def api_add_crawler_task(data, user_org, user_id=None, user_role=None):
                                     javascript=javascript, cookiejar=cookiejar_uuid, proxy=proxy, user_agent=None, tags=tags,
                                     parent='manual', priority=90)
 
+    # A batch returns only the last task ID. Record the request once, without its URLs or cookies.
+    count = len(urls) if urls else 1
+    action = 'schedule' if frequency and not urls else 'create'
+    audit.log('analyst', user_id, 'crawler_task', action, task_uuid if count == 1 else None,
+              data={'count': count, 'depth': depth_limit}, request_type=request_type)
     return {'uuid': task_uuid}, 200
 
 

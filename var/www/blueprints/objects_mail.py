@@ -17,6 +17,7 @@ sys.path.append(os.environ['AIL_BIN'])
 ##################################
 # Import Project packages
 ##################################
+from lib import ail_audit as audit
 from lib.ail_core import get_template_pagination
 from lib.objects import Mails
 from lib import search_engine
@@ -112,6 +113,7 @@ def objects_mail_search():
         return create_json_response({'error': 'Invalid search mode domain_search, domain to search not provided'}, 400)
 
     total, search_result = Mails.search_mail(mail=mail, username=username, domain=domain, s_username=s_username, s_domain=s_domain, r_pos=True, page=page, nb=500)
+    audit.search(user_id, 'mail', {'username': in_username, 'domain': in_domain}, count=total or 0, mode=mode, page=page)
 
     if isinstance(search_result, str):
         return redirect(url_for('correlation.show_correlation', type='mail', id=search_result))

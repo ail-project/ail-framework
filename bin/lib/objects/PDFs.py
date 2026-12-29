@@ -25,6 +25,7 @@ from lib.ConfigLoader import ConfigLoader
 from lib.ail_misp import finalize_misp_object
 from lib.objects.abstract_daterange_object import AbstractDaterangeObject, AbstractDaterangeObjects
 from lib.objects import Authors, Items
+from lib import ail_audit as audit
 from lib import ail_queues
 from lib import Language
 from packages import Date
@@ -456,13 +457,15 @@ def api_get_meta(obj_id, options=set(), flask_context=False):
         return {'error': 'PDF Not Found'}, 404
     return obj.get_meta(options=options, flask_context=flask_context), 200
 
-def api_extract_markdown(obj_id):
+def api_extract_markdown(obj_id, *, user_id=None):
     obj = PDF(obj_id)
     if not obj.exists():
         return {'error': 'PDF Not Found'}, 404
     markdown_id = obj.extract_markdown()
     item = Items.Item(markdown_id)
     ail_queues.send_message_from_module('FeederModuleImporter', item.get_global_id(), message='pdf-markdown')
+    if user_id:
+        audit.log('administration', user_id, 'object', 'extract_markdown', obj.get_global_id(), data={'object_gid': item.get_global_id()})
     return {'markdown_id': markdown_id}, 200
 
 def api_exists_translation_file(filename):
@@ -471,7 +474,7 @@ def api_exists_translation_file(filename):
         return {'error': 'No Translation Found or Expired. Please Launch a new translation'}, 404
     return filename, 200
 
-def api_create_translation_task(obj_id, target, force=False): # TODO AUTO DETECT LANGUAGE ????
+def api_create_translation_task(obj_id, target, force=False, *, user_id=None):
     obj = PDF(obj_id)
     if not obj.exists():
         return {'error': 'PDF Not Found'}, 404
@@ -490,6 +493,8 @@ def api_create_translation_task(obj_id, target, force=False): # TODO AUTO DETECT
         else:
             return {'error': 'Already Translated'}, 400
     task_uuid = Language.create_translation_task(obj_gid, source, target, force=force)
+    audit.log('analyst', user_id, 'object', 'translate', obj_gid,
+              data={'task_uuid': task_uuid, 'source_language': source, 'target_language': target})
     return task_uuid, 200
 
 def api_get_translations_progress(obj_id):
