@@ -167,14 +167,14 @@ def galaxy_enable_tags():
 def get_all_tags_enabled():
     return jsonify(Tag.get_enabled_tags_with_synonyms_ui())
 
-def _tag_change(action, obj_type, subtype, obj_id, selected=None):
-    def snapshot():
-        tags = Tag.get_object_tags(obj_type, obj_id, subtype)
-        if selected is not None:
-            tags = tags.intersection(selected)
-        return {'count': len(tags), 'tags': tags}
-
-    return audit.change('analyst', current_user.get_user_id(), 'object', action, f'{obj_type}:{subtype}:{obj_id}', snapshot)
+def _log_tag_changes(action, object_gid, changed_tags):
+    if not changed_tags:
+        return
+    old = {'count': 0, 'tags': []}
+    new = {'count': len(changed_tags), 'tags': changed_tags}
+    if action == 'remove_tag':
+        old, new = new, old
+    audit.log('analyst', current_user.get_user_id(), 'object', action, object_gid, old=old, new=new)
 
 
 @tags_ui.route('/tag/confirm')
@@ -188,8 +188,9 @@ def tag_confirm():
     obj = ail_objects.get_object(obj_type, subtype, obj_id)
     if not obj.exists():
         abort(404)
-    with _tag_change('confirm_tag', obj_type, subtype, obj_id):
-        Tag.confirm_tag(tag, obj)
+    changed_tags = set() if audit.is_enabled('analyst') else None
+    Tag.confirm_tag(tag, obj, changed_tags=changed_tags)
+    _log_tag_changes('confirm_tag', obj.get_global_id(), changed_tags)
 
     if request.referrer:
         return redirect(request.referrer)
@@ -208,11 +209,12 @@ def add_tags():
     list_tag = request.args.getlist('tags[]') or request.args.get('tags', '').split(',')
     list_tag_galaxies = request.args.getlist('tagsgalaxies[]') or request.args.get('tagsgalaxies', '').split(',')
 
-    with _tag_change('add_tags', object_type, object_subtype, object_id, list_tag + list_tag_galaxies):
-        res = Tag.api_add_obj_tags(tags=list_tag, galaxy_tags=list_tag_galaxies,
-                                   object_id=object_id, object_type=object_type, object_subtype=object_subtype)
+    changed_tags = set() if audit.is_enabled('analyst') else None
+    res = Tag.api_add_obj_tags(tags=list_tag, galaxy_tags=list_tag_galaxies, object_id=object_id,
+                               object_type=object_type, object_subtype=object_subtype, changed_tags=changed_tags)
     if res[1] != 200:
         return jsonify(res[0]), res[1]
+    _log_tag_changes('add_tags', f'{object_type}:{object_subtype}:{object_id}', changed_tags)
 
     if request.referrer:
         return redirect(request.referrer)
@@ -228,10 +230,11 @@ def delete_tag():
     object_id = request.args.get('id')
     tag = request.args.get('tag')
 
-    with _tag_change('remove_tag', object_type, subtype, object_id, [tag]):
-        res = Tag.api_delete_obj_tags(tags=[tag], object_id=object_id, object_type=object_type, subtype=subtype)
+    changed_tags = set() if audit.is_enabled('analyst') else None
+    res = Tag.api_delete_obj_tags(tags=[tag], object_id=object_id, object_type=object_type, subtype=subtype, changed_tags=changed_tags)
     if res[1] != 200:
         return str(res[0])
+    _log_tag_changes('remove_tag', f'{object_type}:{subtype}:{object_id}', changed_tags)
     if request.referrer:
         return redirect(request.referrer)
     else:

@@ -10,7 +10,7 @@ These checks use the [registered REST routes](../var/www/blueprints/api_rest.py)
 | --- | --- | --- |
 | Search for a term or create a specific detection rule | `search / query` or `tracker / create` and `edit` events | Use analyst level 2 for the query, expression or custom rule text. Only changed fields appear on edits. |
 | Open an object | `object / view` with the global ID and endpoint | Enable navigation separately. A repeated page load can produce another view. |
-| Tag an object | `object / add_tags` and `remove_tag` | Level 2 includes tag values. A bulk correlation event gives the starting object and count. It cannot prove the tag was applied to a particular neighbour. |
+| Tag an object | `object / add_tags`, `confirm_tag` and `remove_tag` | At level 2, check `new.tags` for newly added tags and `old.tags` for removals. A bulk correlation event gives the starting object and count. It cannot prove the tag was applied to a particular neighbour. |
 | Add an object to an investigation | `investigation / add_object` and `GET /api/v1/investigation/<uuid>` | The API returns current object membership subject to the investigation's access rules. Use the event for attribution. |
 | Export an investigation to MISP | `investigation / export` with `data.format = misp` | A JSON download has a different format. Verification of the resulting event in MISP requires a separate check. |
 | Change an object's language or save a translation | `object / edit_language` records the change. `object / translate` identifies the object and both languages. | A PDF translation request includes `data.task_uuid` and confirms queueing only. The stream excludes translated text. |

@@ -699,6 +699,7 @@ def get_correlated_tags(correlations):
     return tags
 
 def add_object_tag(tag, obj_type, obj_id, subtype=''):
+    """Return whether the tag was added to this object."""
     if r_tags.sadd(f'tag:{obj_type}:{subtype}:{obj_id}', tag) == 1:
         r_tags.sadd('list_tags', tag)
         r_tags.sadd(f'list_tags:{obj_type}', tag)
@@ -731,16 +732,20 @@ def add_object_tag(tag, obj_type, obj_id, subtype=''):
         if tag not in TAGS_TO_EXCLUDE_FROM_DASHBOARD:
             r_tags.lpush('dashboard:tags', mess)
             r_tags.ltrim('dashboard:tags', 0, 19)
+        return True
+    return False
 
 def get_tags_dashboard():
     return r_tags.lrange('dashboard:tags', 0, -1)
 
 
 # obj -> Object()
-def confirm_tag(tag, obj):
+def confirm_tag(tag, obj, *, changed_tags=None):
+    """Collect the analyst tag only when this confirmation added it."""
     if tag.startswith('infoleak:automatic-detection'):
         tag = tag.replace('automatic-detection', 'analyst-detection', 1)
-        obj.add_tag(tag)
+        if obj.add_tag(tag) and changed_tags is not None:
+            changed_tags.add(tag)
         return True
     return False
 
@@ -772,7 +777,8 @@ def update_tag_global_by_obj_type(tag, obj_type, subtype=''):
             r_tags.srem('list_tags', tag)
 
 def delete_object_tag(tag, obj_type, id, subtype=''):
-    if is_obj_tagged_by_tag(obj_type, id, tag, subtype=subtype):
+    """Return whether the tag was removed from this object."""
+    if r_tags.srem(f'tag:{obj_type}:{subtype}:{id}', tag) == 1:
         r_tags.sadd('list_tags', tag)
         r_tags.sadd(f'list_tags:{obj_type}', tag)
         r_tags.sadd(f'list_tags:{obj_type}:{subtype}', tag)
@@ -790,8 +796,9 @@ def delete_object_tag(tag, obj_type, id, subtype=''):
         else:
             r_tags.srem(f'{obj_type}:{subtype}:{tag}', id)
 
-        r_tags.srem(f'tag:{obj_type}:{subtype}:{id}', tag)
         update_tag_global_by_obj_type(tag, obj_type, subtype=subtype)
+        return True
+    return False
 
 def delete_object_tags(obj_type, subtype, obj_id):
     if not subtype:
@@ -1610,7 +1617,7 @@ def get_domain_vanity_tags():
 ###################################################################################
 ###################################################################################
 
-def add_obj_tags(object_id, object_subtype, object_type, tags=[], galaxy_tags=[]):
+def add_obj_tags(object_id, object_subtype, object_type, tags=[], galaxy_tags=[], *, changed_tags=None):
     for tag in tags:
         if tag and not (is_taxonomy_tag_enabled(get_taxonomie_from_tag(tag), tag) or is_custom_tag_enabled(tag)):
             return {'status': 'error', 'reason': 'Tags or Galaxy not enabled', 'value': tag}, 400
@@ -1620,11 +1627,13 @@ def add_obj_tags(object_id, object_subtype, object_type, tags=[], galaxy_tags=[]
             return {'status': 'error', 'reason': 'Tags or Galaxy not enabled', 'value': tag}, 400
 
     for tag in filter(None, [*tags, *galaxy_tags]):
-        add_object_tag(tag, object_type, object_id, object_subtype)
+        if add_object_tag(tag, object_type, object_id, object_subtype) and changed_tags is not None:
+            changed_tags.add(tag)
 
 # TEMPLATE + API QUERY
 # WARNING CHECK IF OBJECT EXISTS
-def api_add_obj_tags(tags=[], galaxy_tags=[], object_id=None, object_type="item", object_subtype=''):
+def api_add_obj_tags(tags=[], galaxy_tags=[], object_id=None, object_type="item", object_subtype='', *, changed_tags=None):
+    """Return the requested tags and optionally collect new ones in the changed_tags set."""
     res_dict = {}
     if not object_id:
         return {'status': 'error', 'reason': 'object_id id not found'}, 404
@@ -1637,7 +1646,7 @@ def api_add_obj_tags(tags=[], galaxy_tags=[], object_id=None, object_type="item"
     tags = list(filter(bool, tags))
     galaxy_tags = list(filter(bool, galaxy_tags))
 
-    res = add_obj_tags(object_id, object_subtype, object_type, tags=tags, galaxy_tags=galaxy_tags)
+    res = add_obj_tags(object_id, object_subtype, object_type, tags=tags, galaxy_tags=galaxy_tags, changed_tags=changed_tags)
     if res:
         return res
 
@@ -1676,16 +1685,16 @@ def get_obj_date(object_type, object_id):
         return None
 
 # API QUERY
-def api_delete_obj_tags(tags=[], object_id=None, object_type="item", subtype=''):
+def api_delete_obj_tags(tags=[], object_id=None, object_type="item", subtype='', *, changed_tags=None):
+    """Return the requested tags and optionally collect removals in the changed_tags set."""
     if not object_id:
         return ({'status': 'error', 'reason': 'object id not found'}, 404)
     if not tags:
         return ({'status': 'error', 'reason': 'No Tag(s) specified'}, 400)
 
     for tag in tags:
-        res = delete_object_tag(tag, object_type, object_id, subtype=subtype)
-        if res:
-            return res
+        if delete_object_tag(tag, object_type, object_id, subtype=subtype) and changed_tags is not None:
+            changed_tags.add(tag)
 
     dict_res = {}
     dict_res['tags'] = tags

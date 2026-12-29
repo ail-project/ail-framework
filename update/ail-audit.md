@@ -86,6 +86,8 @@ Set `analyst_activity` under `[Audit]` and restart AIL to change the level. Use 
 
 The actor comes from the authenticated account. A tracker, retro-hunt or investigation uses its UUID as `model_id`. When the action affects one of its objects, `data.object_gid` identifies that object. Direct object actions use the AIL global ID as `model_id`. Bulk correlation tagging identifies the starting object and the number of selected objects. A batch crawl records the number of targets and omits the individual task ID.
 
+Direct tag actions report only the tags changed by the request. For `add_tags` and `confirm_tag`, `new.count` is the number of tags added. For `remove_tag`, `old.count` is the number removed. Level 2 includes the corresponding values in `new.tags` or `old.tags`. Confirming an automatic detection records the newly added analyst detection tag. A request that changes no tags produces no tag event.
+
 Create and delete events capture the permitted initial or final state. Edits compare saved values and skip unchanged snapshots. A custom YARA rule can change without a filename change, so the comparison includes the rule text. The following fields show an analyst marking a tracker match as done at level 1.
 
 ```json

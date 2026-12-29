@@ -756,7 +756,8 @@ class AuditActions(unittest.TestCase):
         self.events()
 
     @patch.object(audit, 'ANALYST_ACTIVITY', 1)
-    def test_manual_tags(self):
+    @patch.object(Tag.r_tags, 'smembers', wraps=Tag.r_tags.smembers)
+    def test_manual_tags(self, smembers):
         self.login()
         args = {'type': 'mail', 'id': 'object@example.org', 'tags': 'private'}
         with patch.object(Tag, 'is_custom_tag_enabled', return_value=True):
@@ -768,12 +769,83 @@ class AuditActions(unittest.TestCase):
         self.assertEqual(event['new'], {'count': 1})
         self.assertNotIn('private', json.dumps(event))
         with patch.object(audit, 'ANALYST_ACTIVITY', 2):
-            for _ in range(2):
-                response = self.client.get('/tag/delete_tag', query_string=dict(args, tag='private'), headers={'Referer': '/'})
-                self.assertEqual(response.status_code, 302)
+            with patch.object(Tag.r_tags, 'sismember', wraps=Tag.r_tags.sismember) as sismember:
+                for _ in range(2):
+                    response = self.client.get('/tag/delete_tag', query_string=dict(args, tag='private'), headers={'Referer': '/'})
+                    self.assertEqual(response.status_code, 302)
+                sismember.assert_not_called()
         removed, = self.events('remove_tag')
-        self.assertEqual(removed['old']['tags'], ['private'])
-        self.assertEqual(removed['new']['tags'], [])
+        self.assertEqual(removed['old'], {'count': 1, 'tags': ['private']})
+        self.assertEqual(removed['new'], {'count': 0, 'tags': []})
+        smembers.assert_not_called()
+
+    @patch.object(audit, 'ANALYST_ACTIVITY', 2)
+    def test_tag_batch_records_only_new_tags(self):
+        self.login()
+        obj_id = 'batch@example.org'
+        galaxy = 'misp-galaxy:threat-actor="Example"'
+        Tag.add_taxonomy_tag_enabled('tlp', 'tlp:green')
+        Tag.add_taxonomy_tag_enabled('tlp', 'tlp:amber')
+        Tag.add_galaxy_tag_enabled('threat-actor', galaxy)
+        args = {'type': 'mail', 'id': obj_id, 'tags': 'tlp:green'}
+        with patch.object(audit, 'ANALYST_ACTIVITY', 0):
+            self.assertEqual(self.client.get('/tag/add_tags', query_string=args, headers={'Referer': '/'}).status_code, 302)
+        self.events()
+        args.update(tags='tlp:green,tlp:amber,tlp:amber', tagsgalaxies=galaxy)
+        with patch.object(Tag.r_tags, 'smembers', wraps=Tag.r_tags.smembers) as smembers:
+            for _ in range(2):
+                response = self.client.get('/tag/add_tags', query_string=args, headers={'Referer': '/'})
+                self.assertEqual(response.status_code, 302)
+            smembers.assert_not_called()
+        added, = self.events('add_tags')
+        self.assertEqual(added['old'], {'count': 0, 'tags': []})
+        self.assertEqual(added['new'], {'count': 2, 'tags': [galaxy, 'tlp:amber']})
+        args.update(tags='tlp:amber,disabled')
+        self.assertEqual(self.client.get('/tag/add_tags', query_string=args).status_code, 400)
+        self.events()
+
+    @patch.object(audit, 'ANALYST_ACTIVITY', 2)
+    def test_tag_api_keeps_requested_tags_separate_from_changes(self):
+        obj_id = 'tag-api@example.org'
+        tags = ['existing', 'new']
+        with patch.object(Tag, 'is_custom_tag_enabled', return_value=True):
+            Tag.api_add_obj_tags(['existing'], object_id=obj_id, object_type='mail')
+            added = set()
+            result = Tag.api_add_obj_tags(tags, object_id=obj_id, object_type='mail', changed_tags=added)
+        self.assertEqual(result, ({'id': obj_id, 'type': 'mail', 'tags': tags}, 200))
+        self.assertEqual(added, {'new'})
+        self.assertIn(obj_id, Tag.get_tag_objects('new', 'mail'))
+
+        removed = set()
+        requested = ['missing', 'new', 'new']
+        result = Tag.api_delete_obj_tags(requested, object_id=obj_id, object_type='mail', changed_tags=removed)
+        self.assertEqual(result, ({'id': obj_id, 'tags': requested}, 200))
+        self.assertEqual(removed, {'new'})
+        self.assertNotIn(obj_id, Tag.get_tag_objects('new', 'mail'))
+        self.assertEqual(Tag.get_object_tags('mail', obj_id), {'existing'})
+        self.events()
+
+    @patch.object(audit, 'ANALYST_ACTIVITY', 2)
+    def test_tag_confirmation(self):
+        self.login()
+        obj = Usernames.Username('tag-check', 'telegram')
+        obj.update_daterange('20260102', queue_search=False)
+        automatic = 'infoleak:automatic-detection="mail"'
+        confirmed = 'infoleak:analyst-detection="mail"'
+        obj.add_tag(automatic)
+        obj.add_tag('unrelated')
+        self.events()
+        args = {'type': obj.type, 'subtype': obj.subtype, 'id': obj.id}
+        with patch.object(Tag.r_tags, 'smembers', wraps=Tag.r_tags.smembers) as smembers:
+            for tag in ('unrelated', automatic, automatic):
+                response = self.client.get('/tag/confirm', query_string=dict(args, tag=tag), headers={'Referer': '/'})
+                self.assertEqual(response.status_code, 302)
+            smembers.assert_not_called()
+        event, = self.events('confirm_tag')
+        self.assertEqual(event['model_id'], obj.get_global_id())
+        self.assertEqual(event['old'], {'count': 0, 'tags': []})
+        self.assertEqual(event['new'], {'count': 1, 'tags': [confirmed]})
+        self.assertEqual(obj.get_tags(), {automatic, confirmed, 'unrelated'})
 
     @patch.object(audit, 'ANALYST_ACTIVITY', 2)
     def test_tracker_rule_replacement(self):
