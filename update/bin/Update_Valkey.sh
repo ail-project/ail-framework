@@ -5,12 +5,11 @@ set -eo pipefail
 cd "$(dirname "$0")/../.."
 repo=https://github.com/valkey-io/valkey.git
 # Only MAJOR.MINOR.PATCH tags are releases. Exclude release candidates.
-version=$(git ls-remote --tags --refs "$repo" |
+if ! version=$(git ls-remote --tags --refs "$repo" |
     sed -nE 's#^[[:xdigit:]]+[[:space:]]+refs/tags/([0-9]+\.[0-9]+\.[0-9]+)$#\1#p' |
-    sort -V | tail -n 1)
-if [[ -z $version ]]; then
-    echo "No stable Valkey release found at $repo" >&2
-    exit 1
+    sort -V | tail -n 1) || [[ -z $version ]]; then
+    version=9.2.2
+    echo "Could not determine the latest stable Valkey release. Using $version." >&2
 fi
 
 valkey_is_current() {

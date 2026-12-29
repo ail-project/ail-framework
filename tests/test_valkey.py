@@ -58,11 +58,23 @@ class TestValkeyBuild(unittest.TestCase):
         self.assertIn('Installed Valkey 9.2.10', self.build())
         self.assertIn('already installed', self.build())
 
-    def test_no_stable_tags_stops_installation(self):
+    def test_no_stable_tags_builds_cached_fallback(self):
+        self.release('9.2.2')
+        self.git('clone', '-q', '.', str(self.repo.parent / 'valkey'))
+        # Keep the fallback source locally while upstream advertises only an RC.
         self.release('10.0.0-rc1')
-        result = subprocess.run(['bash', str(self.builder)], env=self.env, capture_output=True, text=True)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('No stable Valkey release', result.stderr)
+        self.git('config', 'uploadpack.hideRefs', 'refs/tags/9.2.2')
+        output = self.build()
+        self.assertIn('Using 9.2.2.', output)
+        self.assertIn('Installed Valkey 9.2.2', output)
+
+    def test_failed_tag_lookup_reuses_installed_fallback(self):
+        self.release('9.2.2')
+        self.build()
+        self.repo.rename(self.repo.with_name('offline'))
+        output = self.build()
+        self.assertIn('Using 9.2.2.', output)
+        self.assertIn('Valkey 9.2.2 is already installed', output)
 
 
 class TestValkeyUpgrade(unittest.TestCase):
