@@ -75,6 +75,25 @@ private_export_endpoints =
 #    https://misp.internal:8443/misp/ 192.168.10.20
 #    https://192.168.10.21/
 
+##### MCP (Model Context Protocol) #####
+[MCP]
+# MCP is enabled/disabled from the web interface (Settings > MCP)
+# Public base URL of AIL as seen by MCP clients (HTTPS, behind a TLS reverse proxy).
+# It defines the OAuth issuer and the canonical MCP resource URI. Fallback: [Notifications] ail_domain
+public_url =
+# Lifetime in seconds
+access_token_ttl = 900
+refresh_token_ttl = 2592000
+auth_code_ttl = 60
+# Maximum size of a tool result, in bytes
+max_response_bytes = 1000000
+# Maximum number of clients registered with Dynamic Client Registration
+max_clients = 500
+# Maximum number of MCP requests per user and per minute
+rate_limit_per_minute = 300
+# Extra browser origins allowed to call the MCP endpoint (comma separated). The public URL origin is always allowed.
+allowed_origins =
+
 ##### Flask #####
 [Flask]
 #Proxying requests to the app
@@ -83,6 +102,8 @@ baseUrl = /
 host = 127.0.0.1
 #Flask server port
 port = 7000
+#Serve HTTPS with the self-signed certificate (var/www/server.crt). Set to False behind a TLS reverse proxy
+tls = True
 #Number of logs to display in the dashboard
 max_dashboard_logs = 15
 #Maximum number of character to display in the toolip

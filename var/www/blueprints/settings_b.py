@@ -11,6 +11,7 @@ import json
 import pycountry
 import secrets
 import hmac
+import time
 
 from flask import render_template, jsonify, request, Blueprint, redirect, url_for, Response, abort, flash, session
 from flask_login import login_required, current_user
@@ -22,6 +23,7 @@ sys.path.append(os.environ['AIL_BIN'])
 ##################################
 # Import Project packages
 ##################################
+from lib import ail_logger
 from lib import ail_updates
 from lib import ail_orgs
 from lib import ail_config
@@ -32,6 +34,10 @@ from lib import Language
 from lib import d4
 from lib import passivedns
 from lib import search_engine
+from lib.mcp import auth as mcp_auth
+from lib.mcp import config as mcp_config
+from lib.mcp import oauth as mcp_oauth
+from lib.mcp import registry as mcp_registry
 from lib.ConfigLoader import ConfigLoader
 # from exporter.MailExporter import MailExporterUsers
 from lib.objects import SSHKeys
@@ -45,6 +51,7 @@ settings_b = Blueprint('settings_b', __name__, template_folder=os.path.join(os.e
 config_loader = ConfigLoader()
 r_cache = config_loader.get_redis_conn("Redis_Cache")
 config_loader = None
+access_logger = ail_logger.get_access_config()
 
 # ============ FUNCTIONS ============
 
@@ -170,6 +177,118 @@ def settings_meilisearch_cancel_enqueued_tasks():
     flash(result.get('error') or result['message'], 'meilisearch-danger' if status_code >= 400 else 'meilisearch-info')
     return redirect(url_for('settings_b.settings_meilisearch'))
 
+@settings_b.app_template_filter('mcp_datetime')
+def mcp_datetime(timestamp):
+    if not timestamp:
+        return '-'
+    return time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(int(timestamp)))
+
+def get_mcp_token_scopes(user_id):
+    """Scopes the user can put in an access token."""
+    role_scopes = mcp_auth.get_user_scopes(user_id) or []
+    return [{'name': scope, 'description': mcp_config.SCOPES[scope], 'destructive': scope in mcp_config.DESTRUCTIVE_SCOPES}
+            for scope in mcp_config.get_allowed_scopes() if scope in role_scopes]
+
+@settings_b.route('/settings/mcp/token/create', methods=['POST'])
+@login_required
+@login_read_only
+@no_cache
+def settings_mcp_create_token():
+    user_id = current_user.get_user_id()
+    back = 'settings_b.settings_mcp' if request.form.get('next') == 'admin' and current_user.is_in_role('admin') else 'settings_b.user_profile'
+    if not mcp_config.is_enabled() or not mcp_config.get_settings()['allow_pat']:
+        abort(404)
+    available = {scope['name'] for scope in get_mcp_token_scopes(user_id)}
+    if not available:
+        abort(403)
+    name = ' '.join(request.form.get('name', '').split())[:100]
+    scopes = [scope for scope in mcp_oauth.normalize_scopes(request.form.getlist('scope'), default=False) if scope in available]
+    try:
+        days = int(request.form.get('days', 30))
+    except ValueError:
+        days = -1
+    if not name or not scopes or days not in mcp_oauth.PAT_DAYS:
+        flash('Enter a name, select at least one scope and a lifetime.', 'mcp-warning')
+        return redirect(url_for(back))
+    try:
+        grant, token = mcp_oauth.create_access_token(user_id, name, scopes, days)
+    except mcp_oauth.OAuthError as error:
+        flash(error.description, 'mcp-warning')
+        return redirect(url_for(back))
+    access_logger.info(f'MCP access token created: {name} scopes={" ".join(scopes)}', extra={'user_id': user_id, 'ip_address': request.access_route[0], 'user_agent': request.user_agent})
+    return render_template('mcp/token_created.html', token=token, grant=grant, urls=mcp_config.get_endpoint_urls(), back_url=url_for(back))
+
+@settings_b.route('/settings/mcp', methods=['GET'])
+@login_required
+@login_admin
+def settings_mcp():
+    tools = [{'name': t.name, 'title': t.title, 'description': t.description, 'scope': t.scopes[0], 'read_only': t.annotations['readOnlyHint'],
+              'destructive': t.annotations.get('destructiveHint', False)} for t in sorted(mcp_registry.TOOLS.values(), key=lambda t: t.name)]
+    tools_by_scope = {scope: len([t for t in tools if t['scope'] == scope]) for scope in mcp_config.SCOPES}
+    return render_template('mcp.html', acl_admin=True, settings=mcp_config.get_settings(), urls=mcp_config.get_endpoint_urls(),
+                           scopes=mcp_config.SCOPES, allowed_scopes=mcp_config.get_allowed_scopes(), ttl=mcp_config.get_ttl_settings(),
+                           versions=mcp_config.PROTOCOL_VERSIONS_MODERN + mcp_config.PROTOCOL_VERSIONS_LEGACY, stats=mcp_config.get_stats(),
+                           clients=mcp_oauth.get_clients(), grants=mcp_oauth.get_grants(), tools=tools, tools_by_scope=tools_by_scope,
+                           public_url=mcp_config.PUBLIC_URL, allowed_origins=sorted(mcp_config.ALLOWED_ORIGINS), token_scopes=get_mcp_token_scopes(current_user.get_user_id()),
+                           token_days=mcp_oauth.PAT_DAYS)
+
+@settings_b.route('/settings/mcp/setting', methods=['POST'])
+@login_required
+@login_admin
+def settings_mcp_setting():
+    name = request.form.get('name')
+    enabled = request.form.get('enabled')
+    if name not in mcp_config.SETTINGS_DEFAULT or enabled not in {'true', 'false'}:
+        abort(400)
+    mcp_config.set_setting(name, enabled == 'true')
+    flash(f'MCP setting "{name}" {"enabled" if enabled == "true" else "disabled"}.', 'mcp-info')
+    return redirect(url_for('settings_b.settings_mcp'))
+
+@settings_b.route('/settings/mcp/client/delete', methods=['POST'])
+@login_required
+@login_admin
+def settings_mcp_delete_client():
+    if mcp_oauth.delete_client(request.form.get('client_id', '')):
+        flash('MCP client deleted and its grants revoked.', 'mcp-info')
+    else:
+        flash('MCP client not found.', 'mcp-warning')
+    return redirect(url_for('settings_b.settings_mcp'))
+
+@settings_b.route('/settings/mcp/grant/revoke', methods=['POST'])
+@login_required
+@login_admin
+def settings_mcp_revoke_grant():
+    if mcp_oauth.revoke_grant(request.form.get('grant_id', '')):
+        flash('MCP grant revoked.', 'mcp-info')
+    else:
+        flash('MCP grant not found.', 'mcp-warning')
+    return redirect(url_for('settings_b.settings_mcp'))
+
+@settings_b.route('/settings/mcp/grants/revoke_all', methods=['POST'])
+@login_required
+@login_admin
+def settings_mcp_revoke_all_grants():
+    nb = mcp_oauth.revoke_all_grants()
+    flash(f'{nb} MCP grant(s) revoked.', 'mcp-info')
+    return redirect(url_for('settings_b.settings_mcp'))
+
+@settings_b.route('/settings/mcp/stats/reset', methods=['POST'])
+@login_required
+@login_admin
+def settings_mcp_reset_stats():
+    mcp_config.reset_stats()
+    flash('MCP statistics reset.', 'mcp-info')
+    return redirect(url_for('settings_b.settings_mcp'))
+
+@settings_b.route('/settings/user/mcp/revoke', methods=['POST'])
+@login_required
+@login_read_only
+def settings_mcp_revoke_own_grant():
+    grant = mcp_oauth.get_grant(request.form.get('grant_id', ''))
+    if grant and grant['user_id'] == current_user.get_user_id():
+        mcp_oauth.revoke_grant(grant['grant_id'])
+    return redirect(url_for('settings_b.user_profile'))
+
 @settings_b.route("/settings/user/profile", methods=['GET'])
 @login_required
 @login_read_only
@@ -182,6 +301,8 @@ def user_profile():
     meta = r[0]
     global_2fa = ail_users.is_2fa_enabled()
     return render_template("user_profile.html", meta=meta, global_2fa=global_2fa,
+                           mcp_enabled=mcp_config.is_enabled(), mcp_grants=mcp_oauth.get_grants(user_id), mcp_pat_enabled=mcp_config.get_settings()['allow_pat'],
+                           mcp_token_scopes=get_mcp_token_scopes(user_id), mcp_token_days=mcp_oauth.PAT_DAYS, mcp_urls=mcp_config.get_endpoint_urls(),
                            all_languages=Language.get_all_languages(),
                            misps=ail_config.get_user_config_misps(user_id),
                            flowintels=ail_config.get_user_config_flowintels(user_id),

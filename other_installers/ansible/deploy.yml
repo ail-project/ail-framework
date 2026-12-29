@@ -1,5 +1,5 @@
 ---
 - hosts: ail
-  remote_user: "{{remote_user}}"
+  remote_user: "{{ ail_remote_user }}"
   roles:
     - ail-host

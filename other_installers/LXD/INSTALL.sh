@@ -21,6 +21,12 @@ setDefaults(){
     default_lacus="Yes"
     default_lacus_name=$(generateName "LACUS")
     default_partition=""
+    default_domain=""
+    default_public_url=""
+    default_mcp_scopes="write"
+    default_service=true
+    default_repo="https://github.com/ail-project/ail-framework.git"
+    default_branch=""
 }
 
 error() {
@@ -134,6 +140,43 @@ deleteLXDProject(){
     lxc project delete "${project}"
 }
 
+# Run a command as the ail user in the AIL container, inside the AIL virtualenv
+ailExec(){
+    lxc exec "$AIL_CONTAINER" --cwd=/home/ail/ail-framework -- sudo -u ail bash -c ". ./AILENV/bin/activate && $1"
+}
+
+waitForKvrocks(){
+    lxc exec "$AIL_CONTAINER" -- bash -c 'for i in $(seq 1 120); do (echo > /dev/tcp/127.0.0.1/6383) 2>/dev/null && exit 0; sleep 2; done; exit 1'
+}
+
+# Public URL, TLS reverse proxy, boot service and MCP: the same building blocks as the native installation
+configureAIL(){
+    local ail_ip
+    ail_ip=$(lxc list "$AIL_CONTAINER" --format=json | jq -r '.[0].state.network.eth0.addresses[] | select(.family=="inet").address')
+    if [ -n "$DOMAIN" ]; then
+        local proxy_options=""
+        $INTERNAL_TLS && proxy_options="--internal-tls"
+        ailExec "other_installers/proxy/install-proxy.sh --domain '$DOMAIN' --no-restart $proxy_options"
+        PUBLIC_URL="https://$DOMAIN"
+    else
+        PUBLIC_URL=${PUBLIC_URL:-"https://$ail_ip:7000"}
+        ailExec "python3 bin/MCP_Setup.py configure --public-url '$PUBLIC_URL' --flask-host 0.0.0.0"
+    fi
+    if $SERVICE; then
+        ailExec "other_installers/systemd/install-service.sh"
+    else
+        lxc exec "$AIL_CONTAINER" --cwd=/home/ail/ail-framework/bin -- sudo -u ail bash -c "./LAUNCH.sh -l"
+    fi
+    if $FORWARD_PORTS; then
+        lxc config device add "$AIL_CONTAINER" http proxy listen=tcp:0.0.0.0:80 connect=tcp:127.0.0.1:80
+        lxc config device add "$AIL_CONTAINER" https proxy listen=tcp:0.0.0.0:443 connect=tcp:127.0.0.1:443
+    fi
+    if $ENABLE_MCP; then
+        waitForKvrocks
+        ailExec "python3 bin/MCP_Setup.py enable && python3 bin/MCP_Setup.py scopes --allow '$MCP_SCOPES'"
+    fi
+}
+
 createAILContainer(){
     lxc launch $UBUNTU "$AIL_CONTAINER" --profile "$PROFILE"
     waitForContainer "$AIL_CONTAINER"
@@ -149,10 +192,9 @@ createAILContainer(){
         exit 1
     fi
     lxc exec "$AIL_CONTAINER" -- bash -c "echo 'ail ALL=(ALL) NOPASSWD: ALL' | sudo tee /etc/sudoers.d/ail"
-    lxc exec "$AIL_CONTAINER" --cwd=/home/ail -- sudo -u ail bash -c "git clone https://github.com/ail-project/ail-framework.git"
+    lxc exec "$AIL_CONTAINER" --cwd=/home/ail -- sudo -u ail bash -c "git clone ${AIL_BRANCH:+--branch '$AIL_BRANCH'} '$AIL_REPO' ail-framework"
     lxc exec "$AIL_CONTAINER" --cwd=/home/ail/ail-framework -- sudo -u ail bash -c "./installing_deps.sh"
-    lxc exec "$AIL_CONTAINER" -- sed -i '/^\[Flask\]/,/^\[/ s/host = 127\.0\.0\.1/host = 0.0.0.0/' /home/ail/ail-framework/configs/core.cfg
-    lxc exec "$AIL_CONTAINER" --cwd=/home/ail/ail-framework/bin -- sudo -u ail bash -c "./LAUNCH.sh -l"
+    configureAIL
     lxc exec "$AIL_CONTAINER" -- sed -i "/^\$nrconf{restart} = 'a';/s/.*/#\$nrconf{restart} = 'i';/" /etc/needrestart/needrestart.conf
 }
 
@@ -203,6 +245,9 @@ interactiveConfig(){
     echo
     
     declare -A nameCheckArray
+    INTERNAL_TLS=false
+    FORWARD_PORTS=false
+    MCP_SCOPES=$default_mcp_scopes
 
     # Ask for LXD project name
     while true; do 
@@ -255,6 +300,26 @@ interactiveConfig(){
 
     fi
 
+    # Ask for the public domain (HTTPS reverse proxy, MCP)
+    read -r -p "Public domain name of AIL for HTTPS and MCP, Caddy will be installed (leave blank for https://<container ip>:7000): " domain
+    DOMAIN=${domain:-$default_domain}
+    if [ -n "$DOMAIN" ]; then
+        read -r -p "Use Caddy's internal CA instead of Let's Encrypt (y/n, default: n): " internal_tls
+        INTERNAL_TLS=$(echo "$internal_tls" | grep -iE '^y(es)?$' > /dev/null && echo true || echo false)
+        read -r -p "Forward the ports 80 and 443 of the host to the AIL container (y/n, default: n): " forward_ports
+        FORWARD_PORTS=$(echo "$forward_ports" | grep -iE '^y(es)?$' > /dev/null && echo true || echo false)
+    fi
+    read -r -p "Enable the MCP server for AI agents (y/n, default: n): " enable_mcp
+    ENABLE_MCP=$(echo "$enable_mcp" | grep -iE '^y(es)?$' > /dev/null && echo true || echo false)
+    if $ENABLE_MCP; then
+        read -r -p "Scopes that clients may be granted besides read, comma separated among write,delete,admin (default: $default_mcp_scopes): " mcp_scopes
+        MCP_SCOPES=${mcp_scopes:-$default_mcp_scopes}
+    fi
+
+    PUBLIC_URL=$default_public_url
+    SERVICE=$default_service
+    AIL_REPO=$default_repo
+    AIL_BRANCH=$default_branch
     # Ask for dedicated partitions
     read -r -p "Dedicated partition for AIL LXD-project (leave blank if none): " partition
     PARTITION=${partition:-$default_partition}
@@ -271,6 +336,8 @@ interactiveConfig(){
         echo -e "LACUS_CONTAINER: ${GREEN}$LACUS_CONTAINER${NC}"
         echo "--------------------------------------------------------------------------------------------------------------------"
     fi
+    echo -e "DOMAIN: ${GREEN}${DOMAIN:-none}${NC}"
+    echo -e "ENABLE_MCP: ${GREEN}$ENABLE_MCP${NC}"
     echo -e "PARTITION: ${GREEN}$PARTITION${NC}"
     echo "--------------------------------------------------------------------------------------------------------------------"
 
@@ -284,7 +351,7 @@ interactiveConfig(){
 }
 
 nonInteractiveConfig(){
-    VALID_ARGS=$(getopt -o h --long help,production,project:ail-name:,no-lacus,lacus-name:,partition:  -- "$@")
+    VALID_ARGS=$(getopt -o h --long help,production,project:,ail-name:,no-lacus,lacus-name:,partition:,domain:,public-url:,internal-tls,forward-ports,enable-mcp,mcp-scopes:,no-service  -- "$@")
     if [[ $? -ne 0 ]]; then
         exit 1;
     fi
@@ -316,6 +383,42 @@ nonInteractiveConfig(){
                 lacus_name=$2
                 shift 2
                 ;;
+            --domain)
+                domain=$2
+                shift 2
+                ;;
+            --public-url)
+                public_url=$2
+                shift 2
+                ;;
+            --internal-tls)
+                internal_tls="y"
+                shift
+                ;;
+            --forward-ports)
+                forward_ports="y"
+                shift
+                ;;
+            --enable-mcp)
+                enable_mcp="y"
+                shift
+                ;;
+            --mcp-scopes)
+                mcp_scopes=$2
+                shift 2
+                ;;
+            --no-service)
+                no_service=true
+                shift
+                ;;
+            --repo)
+                repo=$2
+                shift 2
+                ;;
+            --branch)
+                branch=$2
+                shift 2
+                ;;
             *)  
                 break 
                 ;;
@@ -329,6 +432,15 @@ nonInteractiveConfig(){
     LACUS=$(echo "$lacus" | grep -iE '^y(es)?$' > /dev/null && echo true || echo false)
     LACUS_CONTAINER=${lacus_name:-$default_lacus_name}
     PARTITION=${partition:-$default_partition}
+    DOMAIN=${domain:-$default_domain}
+    PUBLIC_URL=${public_url:-$default_public_url}
+    INTERNAL_TLS=$(echo "$internal_tls" | grep -iE '^y(es)?$' > /dev/null && echo true || echo false)
+    FORWARD_PORTS=$(echo "$forward_ports" | grep -iE '^y(es)?$' > /dev/null && echo true || echo false)
+    ENABLE_MCP=$(echo "$enable_mcp" | grep -iE '^y(es)?$' > /dev/null && echo true || echo false)
+    MCP_SCOPES=${mcp_scopes:-$default_mcp_scopes}
+    AIL_REPO=${repo:-$default_repo}
+    AIL_BRANCH=${branch:-$default_branch}
+    if [ "$no_service" = true ]; then SERVICE=false; else SERVICE=$default_service; fi
 }
 
 validateArgs(){
@@ -418,6 +530,14 @@ usage() {
     echo "  --ail-name <container_name> Specify the AIL container name."
     echo "  --no-lacus                  Do not create Lacus container."
     echo "  --lacus-name <container_name> Specify the Lacus container name."
+    echo "  --domain <fqdn>             Install Caddy (HTTPS) in the AIL container for this domain; it becomes the MCP public URL."
+    echo "  --internal-tls              With --domain: use Caddy's internal CA instead of Let's Encrypt."
+    echo "  --forward-ports             With --domain: forward the ports 80 and 443 of the host to the AIL container."
+    echo "  --public-url <url>          Public URL of AIL behind your own proxy (default: https://<container ip>:7000)."
+    echo "  --enable-mcp                Enable the MCP server."
+    echo "  --mcp-scopes <list>         Scopes granted besides read, e.g. write,delete (default: write)."
+    echo "  --repo <url>, --branch <name>  AIL repository and branch to install (default: upstream default branch)."
+    echo "  --no-service                Do not install the ail.service systemd unit (start AIL with LAUNCH.sh)."
     echo "  -i, --interactive           Run the script in interactive mode."
     echo
     echo "This script sets up LXD containers for AIL and optionally Lacus."
@@ -475,7 +595,13 @@ if $LACUS; then
 fi
 echo "--------------------------------------------------------------------------------------------"
 echo -e "${BLUE}AIL ${NC}is up and running on $ail_ip."
-echo "You can access the web interface using https://$ail_ip:7000"
+if [ -n "$DOMAIN" ]; then
+    echo "You can access the web interface using $PUBLIC_URL"
+else
+    echo "You can access the web interface using https://$ail_ip:7000"
+fi
+echo "MCP endpoint: $PUBLIC_URL/mcp (enable it in Settings > MCP$($ENABLE_MCP && echo ', already enabled'))"
+echo "Check it: lxc exec $AIL_CONTAINER -- sudo -u ail /home/ail/ail-framework/AILENV/bin/python /home/ail/ail-framework/bin/MCP_Setup.py status"
 echo "--------------------------------------------------------------------------------------------"
 echo -e "${BLUE}AIL ${NC}credentials:"
 echo -e "Email: ${GREEN}$ail_email${NC}"

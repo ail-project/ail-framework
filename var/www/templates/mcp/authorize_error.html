@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+    <title>MCP authorization error - AIL Framework</title>
+    <link rel="icon" href="{{ url_for('static', filename='image/ail-icon.png') }}">
+    <link href="{{ url_for('static', filename='css/bootstrap4.min.css') }}" rel="stylesheet">
+    <link href="{{ url_for('static', filename='css/font-awesome.min.css') }}" rel="stylesheet">
+</head>
+<body class="bg-light">
+    <div class="container" style="max-width: 560px; margin-top: 60px;">
+        <div class="card shadow-sm">
+            <div class="card-body text-center">
+                <img src="{{ url_for('static', filename='image/ail-project.png') }}" width="160" alt="AIL" class="mb-3">
+                <h4 class="text-danger"><i class="fas fa-exclamation-triangle mr-2" aria-hidden="true"></i>Authorization error</h4>
+                <p class="mb-0">{{ error }}</p>
+            </div>
+        </div>
+    </div>
+</body>
+</html>

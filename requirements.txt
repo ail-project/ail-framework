@@ -87,6 +87,9 @@ segno
 # Ail typo squatting
 ail_typo_squatting
 
+# PDF layout analysis (bin/lib/objects/PDFs.py)
+shapely
+
 # OCR
 easyocr
 

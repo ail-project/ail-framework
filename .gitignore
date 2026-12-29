@@ -57,7 +57,7 @@ configs/d4client_passiveDNS_conf/uuid
 bin/trackers/yara/custom-rules/*
 
 # Tools
-tools
+/tools
 bin/crawlers/forum_crawler.py
 
 # Helper

@@ -1,2 +1,32 @@
 ---
-remote_user: root
+# Connection
+ail_remote_user: root
+
+# AIL
+ail_user: ail
+ail_home: "/home/{{ ail_user }}/ail-framework"
+ail_repo: https://github.com/ail-project/ail-framework.git
+# Branch or tag
+ail_version: master
+# Skip easyocr / qreader and PyTorch (several GB): the OCR and QR code modules are then unavailable
+ail_without_ocr: false
+
+# Public URL of AIL as seen by the MCP clients (OAuth issuer). Set by ail_domain when the proxy is installed
+ail_public_url: ""
+# Address of the AIL web interface: 127.0.0.1 behind the proxy, 0.0.0.0 to reach it directly
+ail_flask_host: "127.0.0.1"
+
+# HTTPS reverse proxy (Caddy) for ail_domain
+ail_install_proxy: false
+ail_domain: ""
+ail_acme_email: ""
+# Caddy internal CA instead of Let's Encrypt (lab, LAN)
+ail_internal_tls: false
+
+# ail.service systemd unit: AIL starts at boot
+ail_install_service: true
+
+# MCP server (AI agents)
+ail_enable_mcp: false
+# Scopes granted to clients besides read: write, delete, admin
+ail_mcp_scopes: "write"

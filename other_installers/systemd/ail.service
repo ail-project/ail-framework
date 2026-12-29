@@ -1,0 +1,25 @@
+[Unit]
+Description=AIL Framework (Redis, Kvrocks, modules and web interface in screen sessions)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=@AIL_USER@
+Group=@AIL_GROUP@
+WorkingDirectory=@AIL_HOME@/bin
+Environment=AIL_SKIP_UPDATE=1
+Environment=SCREENDIR=/run/ail-screen
+RuntimeDirectory=ail-screen
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+ExecStartPre=-/usr/bin/screen -wipe
+ExecStart=/bin/bash -c '. @AIL_HOME@/AILENV/bin/activate && exec bash @AIL_HOME@/bin/LAUNCH.sh -l'
+ExecStop=/bin/bash -c '. @AIL_HOME@/AILENV/bin/activate && exec bash @AIL_HOME@/bin/LAUNCH.sh -k'
+TimeoutStartSec=900
+TimeoutStopSec=120
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target
