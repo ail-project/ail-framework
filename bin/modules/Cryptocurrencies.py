@@ -104,6 +104,12 @@ CURRENCIES = {
             'max_execution_time': default_max_execution_time,
             'tag': 'infoleak:automatic-detection="ripple-address"',
     },
+    'nano': {
+            'name': 'nano',  # e.g. nano_3t6k35gi95xu6tergt6p69ck76ogmitsa8mnijtpxm9fkcm736xtoncuohr3
+            'regex': r'\b(?<![+/=])(?:nano|xrb)_[13][13-9a-km-uw-z]{59}(?![+/=])\b',
+            'max_execution_time': default_max_execution_time,
+            'tag': 'infoleak:automatic-detection="nano-address"',
+    },
 }
 ##################################
 ##################################
