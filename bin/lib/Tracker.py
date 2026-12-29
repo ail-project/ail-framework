@@ -112,6 +112,14 @@ def filter_matches_by_status(tracker, objs, status='all'):
     return set(objs) & statuses[status]
 
 
+def _decode_filters(filters):
+    return json.loads(filters) if filters else {}
+
+
+def _read_blocklist(filename):
+    return get_yara_rule_content(filename) if filename else ''
+
+
 class Tracker:
     def __init__(self, tracker_uuid):
         self.uuid = tracker_uuid
@@ -212,8 +220,7 @@ class Tracker:
         return self._get_field('blocklist')
 
     def get_blocklist_content(self):
-        filename = self.get_blocklist()
-        return get_yara_rule_content(filename) if filename else ''
+        return _read_blocklist(self.get_blocklist())
 
     def _set_field(self, field, value):
         r_tracker.hset(f'tracker:{self.uuid}', field, value)
@@ -400,11 +407,7 @@ class Tracker:
     ## -CACHE- ##
 
     def get_filters(self):
-        filters = self._get_field('filters')
-        if not filters:
-            return {}
-        else:
-            return json.loads(filters)
+        return _decode_filters(self._get_field('filters'))
 
     def set_filters(self, filters):
         if filters:
@@ -495,7 +498,10 @@ class Tracker:
         return yara.compile(filepath=os.path.join(get_yara_rules_dir(), yar_path))
 
     def get_rule_content(self):
-        yar_path = self.get_tracked()
+        return self._read_rule_content(self.get_tracked())
+
+    @staticmethod
+    def _read_rule_content(yar_path):
         yara_dir = get_yara_rules_dir()
         filename = os.path.join(yara_dir, yar_path)
         filename = os.path.realpath(filename)
@@ -508,15 +514,17 @@ class Tracker:
         return rule_content
 
     def get_audit_state(self):
-        state = {'type': self.get_type(), 'tracked': self.get_tracked(), 'level': self.get_level(),
-                 'enabled': self.is_enabled(), 'paused': self.is_paused(), 'description': self.get_description() or '',
-                 'filters': self.get_filters(), 'tags': self.get_tags(),
-                 'filter_duplicate_notification': self.is_duplicate_notification_filtering_enabled()}
-        if state['type'] == 'yara':
+        fields = ('type', 'tracked', 'level', 'description', 'filters', 'duplicate_notification', 'blocklist')
+        tracker_type, tracked, level, description, filters, duplicate_notification, blocklist = r_tracker.hmget(f'tracker:{self.uuid}', fields)
+        state = {'type': tracker_type, 'tracked': tracked, 'level': int(level or 0),
+                 'enabled': self.is_enabled(), 'paused': self.is_paused(), 'description': description or '',
+                 'filters': _decode_filters(filters), 'tags': self.get_tags(),
+                 'filter_duplicate_notification': duplicate_notification is not None}
+        if tracker_type == 'yara':
             # Editing a custom rule replaces its contents at the same path.
-            if state['tracked'] == f'custom-rules/{self.uuid}.yar':
-                state['rule_content'] = self.get_rule_content()
-            state['blocklist_rule'] = self.get_blocklist_content()
+            if tracked == f'custom-rules/{self.uuid}.yar':
+                state['rule_content'] = self._read_rule_content(tracked)
+            state['blocklist_rule'] = _read_blocklist(blocklist)
         return state
 
     def get_meta(self, options):
@@ -2050,8 +2058,7 @@ class RetroHunt:
         return self._get_field('blocklist')
 
     def get_blocklist_content(self):
-        filename = self.get_blocklist()
-        return get_yara_rule_content(filename) if filename else ''
+        return _read_blocklist(self.get_blocklist())
 
     def _set_field(self, field, value):
         return r_tracker.hset(f'retro_hunt:{self.uuid}', field, value)
@@ -2150,11 +2157,7 @@ class RetroHunt:
             return 30  # # TODO: FIXME use instance limit
 
     def get_filters(self):
-        filters = self._get_field('filters')
-        if not filters:
-            return {}
-        else:
-            return json.loads(filters)
+        return _decode_filters(self._get_field('filters'))
 
     def set_filters(self, filters):
         if filters:
@@ -2185,11 +2188,12 @@ class RetroHunt:
         return rule
 
     def get_audit_state(self):
-        rule = self.get_rule()
+        fields = ('name', 'description', 'level', 'rule', 'timeout', 'filters', 'blocklist')
+        name, description, level, rule, timeout, filters, blocklist = r_tracker.hmget(f'retro_hunt:{self.uuid}', fields)
         custom = rule == f'custom-rules/{self.uuid}.yar'
-        state = {'name': self.get_name(), 'description': self.get_description() or '', 'level': self.get_level(),
-                 'type': 'yara_custom' if custom else 'yara_default', 'rule': rule, 'timeout': self.get_timeout(),
-                 'filters': self.get_filters(), 'tags': self.get_tags(), 'blocklist_rule': self.get_blocklist_content()}
+        state = {'name': name, 'description': description or '', 'level': int(level) or 1,
+                 'type': 'yara_custom' if custom else 'yara_default', 'rule': rule, 'timeout': int(timeout or 30),
+                 'filters': _decode_filters(filters), 'tags': self.get_tags(), 'blocklist_rule': _read_blocklist(blocklist)}
         if custom:
             state['rule_content'] = get_yara_rule_content(rule)
         return state

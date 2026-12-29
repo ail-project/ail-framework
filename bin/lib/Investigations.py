@@ -171,8 +171,12 @@ class Investigation(object):
     #     return r_tracking.smembers(f'investigations:misp:{self.uuid}')
 
     def get_audit_state(self):
-        return {'name': self.get_name(), 'description': self.get_description() or '', 'date': self.get_date(),
-                'level': self.get_level(), 'analysis': self.get_analysis(), 'tags': self.get_tags()}
+        name, description, date, level, analysis = r_tracking.hmget(f'investigations:data:{self.uuid}', 'info', 'description', 'date', 'level', 'analysis')
+        try:
+            analysis = int(analysis)
+        except (TypeError, ValueError):
+            analysis = 0
+        return {'name': name, 'description': description or '', 'date': date, 'level': int(level), 'analysis': analysis, 'tags': self.get_tags()}
 
     def get_audit_object_state(self, gid):
         return {'linked': r_tracking.sismember(f'investigations:objs:{self.uuid}', gid), 'comment': self.get_objects_comment(gid)}

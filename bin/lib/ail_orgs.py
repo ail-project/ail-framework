@@ -283,8 +283,8 @@ class Organisation:
         return r_serv_db.scard(f'ail:org:{self.uuid}:users')
 
     def get_audit_state(self):
-        return {'name': self.get_name(), 'description': self.get_description(), 'nationality': self.get_nationality(),
-                'sector': self.get_sector(), 'org_type': self.get_org_type()}
+        name, description, nationality, sector, org_type = r_serv_db.hmget(f'ail:org:{self.uuid}', 'name', 'description', 'nationality', 'sector', 'type')
+        return {'name': name, 'description': description, 'nationality': nationality, 'sector': sector, 'org_type': org_type}
 
     def get_meta(self, options=set()):
         meta = {'uuid': self.uuid}

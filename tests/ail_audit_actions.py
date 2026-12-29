@@ -504,6 +504,59 @@ class AuditActions(unittest.TestCase):
         self.assertNotIn('private', json.dumps([edit, queued]))
         self.assertEqual(audit.browse_events({'object_gid': gid})['events'], [queued, edit])
 
+    def test_audit_state_reads_each_metadata_hash_once(self):
+        def snapshot(obj, db, key):
+            with patch.object(db, 'execute_command', wraps=db.execute_command) as execute:
+                state = obj.get_audit_state()
+            commands = [call.args[0] for call in execute.call_args_list if call.args[1] == key]
+            self.assertEqual(commands, ['HMGET'], key)
+            return state
+
+        uid = str(uuid4())
+        org = ail_orgs.Organisation(uid)
+        org.set_name('Example')
+        org.set_org_type('Research')
+        state = snapshot(org, ail_orgs.r_serv_db, f'ail:org:{uid}')
+        self.assertEqual(state, {'name': 'Example', 'description': None, 'nationality': None, 'sector': None, 'org_type': 'Research'})
+
+        user = ail_users.AILUser(self.admin)
+        with patch.object(ail_users, 'is_2fa_enabled', return_value=True):
+            state = snapshot(user, ail_users.r_serv_db, f'ail:user:metadata:{self.admin}')
+        self.assertEqual(state, {'role': 'admin', 'org': self.org, '2fa': True, 'is_disabled': False})
+
+        dataset = Datasets.create('Evidence', self.admin, description='Example')
+        state = snapshot(dataset, Datasets.r_object, f'meta:dataset:{dataset.id}')
+        self.assertEqual(state, {'name': 'Evidence', 'description': 'Example'})
+
+        investigation = Investigations.Investigation(uid)
+        key = f'investigations:data:{uid}'
+        Investigations.r_tracking.hset(key, mapping={'info': 'Incident', 'level': 2, 'analysis': 'invalid', 'date': '2026-01-02'})
+        state = snapshot(investigation, Investigations.r_tracking, key)
+        self.assertEqual(state, {'name': 'Incident', 'description': '', 'level': 2, 'analysis': 0, 'date': '2026-01-02', 'tags': set()})
+
+        with TemporaryDirectory() as root, patch.object(Tracker, 'get_yara_rules_dir', return_value=root):
+            rule = f'custom-rules/{uid}.yar'
+            (Path(root) / 'custom-rules').mkdir()
+            (Path(root) / rule).write_text('rule example { condition: false }')
+            (Path(root) / 'exclude.yar').write_text('rule excluded { condition: false }')
+            key = f'tracker:{uid}'
+            tracker = Tracker.Tracker(uid)
+            Tracker.r_tracker.hset(key, mapping={'type': 'yara', 'tracked': rule, 'filters': '{"item":{}}', 'blocklist': 'exclude.yar'})
+            tracker.enable_duplicate_notification_filtering()
+            state = snapshot(tracker, Tracker.r_tracker, key)
+            self.assertEqual(state['rule_content'], tracker.get_rule_content())
+            self.assertEqual(state['blocklist_rule'], tracker.get_blocklist_content())
+            self.assertEqual(state['filters'], {'item': {}})
+            self.assertEqual(state['level'], 0)
+            self.assertIs(state['filter_duplicate_notification'], True)
+
+            key = f'retro_hunt:{uid}'
+            Tracker.r_tracker.hset(key, mapping={'name': 'Hunt', 'rule': rule, 'level': 0, 'blocklist': 'exclude.yar'})
+            hunt = snapshot(Tracker.RetroHunt(uid), Tracker.r_tracker, key)
+            self.assertEqual(hunt['rule_content'], state['rule_content'])
+            self.assertEqual(hunt['blocklist_rule'], state['blocklist_rule'])
+            self.assertEqual((hunt['level'], hunt['timeout'], hunt['filters']), (1, 30, {}))
+
     def test_org_lifecycle(self):
         self.login()
         uuid = str(uuid4())

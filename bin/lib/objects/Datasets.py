@@ -192,7 +192,8 @@ class Dataset(AbstractObject):
         return self._get_field('description')
 
     def get_audit_state(self):
-        return {'name': self.get_name(), 'description': self.get_description()}
+        name, description = r_object.hmget(f'meta:dataset:{self.id}', 'name', 'description')
+        return {'name': name, 'description': description}
 
     def get_creator(self):
         return self._get_field('creator')

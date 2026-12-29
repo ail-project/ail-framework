@@ -479,7 +479,9 @@ class AILUser(UserMixin):
         return get_user_org(self.user_id)
 
     def get_audit_state(self):
-        return {'role': self.get_role(), 'org': self.get_org(), '2fa': self.is_2fa_enabled(), 'is_disabled': self.is_disabled()}
+        role, org, user_2fa = r_serv_db.hmget(f'ail:user:metadata:{self.user_id}', 'role', 'org', '2fa')
+        two_factor = is_2fa_enabled() or int(user_2fa or 0) == 1
+        return {'role': role, 'org': org, '2fa': two_factor, 'is_disabled': self.is_disabled()}
 
     def get_nb_cookiejars(self):
         return r_crawler.scard(f'cookiejars:user:{self.user_id}')
