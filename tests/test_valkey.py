@@ -18,6 +18,65 @@ SERVER = shutil.which('valkey-server', path=SEARCH_PATH)
 CLI = shutil.which('valkey-cli', path=SEARCH_PATH)
 
 
+class TestValkeyBuild(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        home = Path(directory.name)
+        self.repo = home / 'upstream'
+        self.repo.mkdir()
+        # Exercise the actual tag lookup and checkout against a local repository.
+        config = home / 'gitconfig'
+        config.write_text(f'[url "{self.repo.as_uri()}"]\n    insteadOf = https://github.com/valkey-io/valkey.git\n')
+        self.env = dict(os.environ, GIT_CONFIG_GLOBAL=str(config), GIT_ALLOW_PROTOCOL='file')
+        self.git('init', '-q')
+        self.builder = home / 'update/bin/Update_Valkey.sh'
+        self.builder.parent.mkdir(parents=True)
+        shutil.copyfile(ROOT / 'update/bin/Update_Valkey.sh', self.builder)
+        (self.repo / 'Makefile').write_text('all:\n\tmkdir -p src\n\tcp valkey-server valkey-cli src/\n')
+
+    def git(self, *args):
+        subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.org', *args], cwd=self.repo, env=self.env, check=True)
+
+    def release(self, version):
+        for name, output in [('valkey-server', f'Valkey server v={version}'), ('valkey-cli', f'valkey-cli {version}')]:
+            binary = self.repo / name
+            binary.write_text(f'#!/bin/sh\necho "{output}"\n')
+            binary.chmod(0o755)
+        self.git('add', '.')
+        self.git('commit', '-qm', version)
+        self.git('tag', version)
+
+    def build(self):
+        return subprocess.check_output(['bash', str(self.builder)], env=self.env, text=True, stderr=subprocess.STDOUT)
+
+    def test_build_tracks_stable_tags_and_reuses_current_binaries(self):
+        self.release('9.2.9')
+        self.release('10.0.0-rc1')
+        self.assertIn('Installed Valkey 9.2.9', self.build())
+        self.release('9.2.10')
+        self.assertIn('Installed Valkey 9.2.10', self.build())
+        self.assertIn('already installed', self.build())
+
+    def test_no_stable_tags_builds_cached_fallback(self):
+        self.release('9.2.2')
+        self.git('clone', '-q', '.', str(self.repo.parent / 'valkey'))
+        # Keep the fallback source locally while upstream advertises only an RC.
+        self.release('10.0.0-rc1')
+        self.git('config', 'uploadpack.hideRefs', 'refs/tags/9.2.2')
+        output = self.build()
+        self.assertIn('Using 9.2.2.', output)
+        self.assertIn('Installed Valkey 9.2.2', output)
+
+    def test_failed_tag_lookup_reuses_installed_fallback(self):
+        self.release('9.2.2')
+        self.build()
+        self.repo.rename(self.repo.with_name('offline'))
+        output = self.build()
+        self.assertIn('Using 9.2.2.', output)
+        self.assertIn('Valkey 9.2.2 is already installed', output)
+
+
 class TestValkeyUpgrade(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -49,20 +108,20 @@ class TestValkeyUpgrade(unittest.TestCase):
             '-ks --stopLegacyRedis', 'build', '--launchValkeyVerify', '-lkv', 'version'
         ])
 
-    def test_reuse_installed_valkey_without_redis_environment(self):
-        directory = Path(self.env['AIL_HOME']) / 'valkey/src'
-        directory.mkdir(parents=True)
+    def test_existing_binaries_do_not_skip_release_check(self):
+        directory = Path(self.env['AIL_BIN'])
         for binary in ('valkey-server', 'valkey-cli'):
             (directory / binary).symlink_to('/bin/true')
         subprocess.run(self.command, env=self.env, check=True)
-        self.assertNotIn('build', self.log.read_text().splitlines())
+        self.assertIn('build', self.log.read_text().splitlines())
 
     def test_upgrade_adds_valkey_to_existing_environment_once(self):
+        self.env['AIL_VALKEY'] = '/other/ail/valkey/src/'
         subprocess.run(self.command, env=self.env, check=True)
         subprocess.run(self.command, env=self.env, check=True)
         self.assertEqual(self.activate.read_text().count('export AIL_VALKEY='), 1)
         command = ['/bin/bash', '-c', '. "$AIL_HOME/AILENV/bin/activate" && echo "$AIL_VALKEY"']
-        self.assertEqual(subprocess.check_output(command, env=self.env, text=True).strip(), self.env['AIL_HOME'] + '/valkey/src')
+        self.assertEqual(subprocess.check_output(command, env=self.env, text=True).strip(), self.env['AIL_HOME'] + '/valkey/src/')
 
     def test_upgrade_preserves_custom_valkey_path(self):
         original = 'export AIL_VALKEY=/opt/valkey/bin\n'
