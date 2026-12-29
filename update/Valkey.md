@@ -6,9 +6,11 @@ Automatic snapshots and append-only files are disabled. Persistent AIL data
 stays in Kvrocks on port 6383.
 
 The [v7.3 update](v7.3/Update.sh) stops the workers and the old `Redis_AIL`
-screen first. It builds Valkey if the server or CLI is missing, then starts
-Valkey and checks all three ports and Kvrocks before recording the new
-version. Let the queues drain before upgrading if you want pending work to
+screen first. Fresh installs and upgrades select the latest stable Valkey
+release from upstream Git tags, excluding release candidates. AIL builds it
+unless both bundled binaries already match that release. The updater checks
+all three Valkey ports and Kvrocks before recording the new version.
+Let the queues drain before upgrading if you want pending work to
 finish. If the build fails, fix the error and rerun the update. AIL stays
 stopped until the upgrade succeeds.
 
@@ -21,10 +23,10 @@ If automatic updates are disabled, run the manual updater first.
 ```
 
 Keep the `Redis_*` and `RedisPubSub` sections in `configs/core.cfg`. AIL uses
-the redis-py client for Valkey and Kvrocks. The v7.3 update adds `AIL_VALKEY`
-to `AILENV/bin/activate` if missing. It defaults to `$AIL_HOME/valkey/src`.
-Set `AIL_VALKEY` to a directory containing `valkey-server` and `valkey-cli`
-to use an existing installation.
+the redis-py client for Valkey and Kvrocks. The installer writes the absolute
+path to this installation's `valkey/src/` directory into `AILENV/bin/activate`.
+The v7.3 update adds the same `AIL_VALKEY` setting if missing. Activating the
+environment replaces any path inherited from a different AIL installation.
 
 `./bin/LAUNCH.sh --launchValkey` (`-lv`) starts only the `Valkey_AIL` screen.
 Use `--launchValkeyVerify` (`-lvv`) to wait for all three ports to answer

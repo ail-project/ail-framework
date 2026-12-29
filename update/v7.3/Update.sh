@@ -4,21 +4,16 @@ set -eu
 : "${AIL_HOME:?Activate the AIL virtual environment before upgrading.}"
 : "${AIL_BIN:?}" "${AIL_FLASK:?}" "${AIL_KVROCKS:?}"
 ail_python="$AIL_HOME/AILENV/bin/python"
+export AIL_VALKEY="$AIL_HOME/valkey/src/"
+export PATH="$AIL_VALKEY:$PATH"
 
 # Stop the workers and the old cache using the installed Redis CLI.
 bash "$AIL_BIN/LAUNCH.sh" -ks --stopLegacyRedis
-
-# Existing virtual environments only set AIL_REDIS.
-export AIL_VALKEY="${AIL_VALKEY:-$AIL_HOME/valkey/src}"
-export PATH="$AIL_VALKEY:$PATH"
-if ! command -v valkey-server >/dev/null || ! command -v valkey-cli >/dev/null; then
-    bash "$AIL_HOME/update/bin/Update_Valkey.sh" 2>&1
-    export AIL_VALKEY="$AIL_HOME/valkey/src"
-fi
+bash "$AIL_HOME/update/bin/Update_Valkey.sh" 2>&1
 
 activate="$AIL_HOME/AILENV/bin/activate"
 if ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?AIL_VALKEY=' "$activate"; then
-    printf '\n%s\n' 'export AIL_VALKEY="${AIL_VALKEY:-$AIL_HOME/valkey/src}"' >> "$activate"
+    printf '\nexport AIL_VALKEY=%q\n' "$AIL_VALKEY" >> "$activate"
 fi
 
 "$ail_python" -m pip install Pillow 'indra-ocr>=1.3.1' valkey
