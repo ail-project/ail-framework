@@ -336,8 +336,9 @@ class AuditStreamTest(unittest.TestCase):
         for name in ('logging.json', 'modules.cfg'):
             shutil.copyfile(self.home / 'configs' / name, config / name)
         sample = ConfigLoader('core.cfg.sample').cfg
-        self.assertEqual(sample['Audit']['trusted_proxies'], '')
-        sample['Audit']['trusted_proxies'] = '192.0.2.10, 2001:db8:ffff::/64'
+        self.assertNotIn('trusted_proxies', sample['Audit'])
+        self.assertEqual(sample['Flask']['trusted_proxies'], '')
+        sample['Flask']['trusted_proxies'] = '192.0.2.10, 2001:db8:ffff::/64'
         for section in sample.sections():
             if section.startswith(('Kvrocks', 'Redis')):
                 sample[section]['host'] = '127.0.0.1'

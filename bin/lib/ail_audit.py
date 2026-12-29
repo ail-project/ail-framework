@@ -28,7 +28,7 @@ r_db = config_loader.get_db_conn('Kvrocks_DB')
 ENABLED = config_loader.get_config_boolean('Audit', 'enabled')
 ANALYST_ACTIVITY = config_loader.get_config_int('Audit', 'analyst_activity')
 RETENTION_DAYS = config_loader.get_config_int('Audit', 'retention_days')
-proxy_list = config_loader.cfg.get('Audit', 'trusted_proxies', fallback='')
+proxy_list = config_loader.cfg.get('Flask', 'trusted_proxies', fallback='')
 TRUSTED_PROXIES = tuple(ip_network(value.strip()) for value in proxy_list.split(',') if value.strip())
 CATEGORIES = {
     'authentication': config_loader.get_config_boolean('Audit', 'authentication'),

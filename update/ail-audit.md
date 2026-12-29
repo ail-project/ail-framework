@@ -2,7 +2,7 @@
 
 ## Install or upgrade
 
-1. With the AIL virtual environment active, run `python3 "$AIL_BIN/Update-conf.py"`. Normal startup also runs this step. It adds missing settings in `[Audit]`, `[Kvrocks_Audit]` and `[Audit_ZMQ]` to `configs/core.cfg`.
+1. With the AIL virtual environment active, run `python3 "$AIL_BIN/Update-conf.py"`. Normal startup also runs this step. It adds missing settings in `[Audit]`, `[Kvrocks_Audit]`, `[Audit_ZMQ]` and `[Flask]` to `configs/core.cfg`.
 2. The bundled `configs/6383.conf` defines the `audit` namespace. If you maintain a separate Kvrocks configuration, add `namespace.audit <token>` and use the same token for `[Kvrocks_Audit]`'s `password`. Use the host and port of your Kvrocks server.
 3. Restart Kvrocks with the updated configuration, then restart AIL to load the settings. The first accepted write creates `audit:events` in the audit namespace. No migration of existing logs is required.
 
@@ -14,10 +14,10 @@ See the [audit validation results and SkillAegis API coverage](../doc/ail-audit-
 
 Every new web and API audit event includes the client's IPv4 or IPv6 address in `ip`. The same value reaches ZeroMQ. By default AIL uses the original connection address, even when the request includes forwarding headers. For a direct connection, leave `trusted_proxies` empty.
 
-If AIL runs behind a reverse proxy, list the addresses of the proxies you control under `[Audit]` in `configs/core.cfg` and restart the web application. For example, a local proxy connecting over IPv4 or IPv6 loopback can use the following setting.
+If AIL runs behind a reverse proxy, list the addresses of the proxies you control under `[Flask]` in `configs/core.cfg` and restart the web application. If you previously set `trusted_proxies` under `[Audit]`, move its value to `[Flask]` before restarting. For example, a local proxy connecting over IPv4 or IPv6 loopback can use the following setting.
 
 ```ini
-[Audit]
+[Flask]
 trusted_proxies = 127.0.0.1, ::1
 ```
 

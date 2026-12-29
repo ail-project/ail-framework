@@ -56,9 +56,6 @@ analyst_activity = 0
 navigation = False
 # 0 keeps the audit history indefinitely
 retention_days = 0
-# Comma-separated proxy IPs or CIDRs trusted to supply X-Forwarded-For for audit events.
-# Leave empty to record the direct connection address.
-trusted_proxies =
 
 # Live audit events on the ail_json_audit topic. This socket has no authentication or encryption.
 [Audit_ZMQ]
@@ -98,6 +95,9 @@ private_export_endpoints =
 [Flask]
 #Proxying requests to the app
 baseUrl = /
+# Comma-separated proxy IPs or CIDRs trusted to supply X-Forwarded-For for audit events.
+# Leave empty to record the direct connection address.
+trusted_proxies =
 #Host to bind to
 host = 127.0.0.1
 #Flask server port
