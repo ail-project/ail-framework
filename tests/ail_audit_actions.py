@@ -736,9 +736,75 @@ class AuditActions(unittest.TestCase):
         edit, add, remove, delete = self.events('edit', 'add_object', 'remove_object', 'delete')
         self.assertEqual(edit['new'], {'analysis': 1})
         self.assertEqual(add['data']['object_gid'], 'mail::case@example.org')
+        self.assertEqual(add['old'], {'linked': False, 'comment': None})
         self.assertEqual(add['new'], {'linked': True, 'comment': 'First note'})
         self.assertEqual(remove['old'], add['new'])
+        self.assertEqual(remove['new'], add['old'])
         self.assertEqual(delete['old']['analysis'], 1)
+
+    @patch.object(audit, 'ANALYST_ACTIVITY', 2)
+    def test_investigation_object_writes_and_comments(self):
+        actor = self.org, self.admin, 'admin'
+        uid = Investigations.create_investigation(self.org, self.admin, 1, '2026-01-02', 'Links', '', 0)
+        obj = {'uuid': uid, 'type': 'username', 'subtype': 'telegram', 'id': 'case-link'}
+        gid = 'username:telegram:case-link'
+        db = Investigations.r_tracking
+
+        def update(operation, *, comment='', reads=0):
+            with patch.object(db, 'execute_command', wraps=db.execute_command) as execute:
+                self.assertEqual(operation(*actor, dict(obj, comment=comment)), (None, 200))
+            commands = [call.args for call in execute.call_args_list]
+            membership = [args[0] for args in commands if args[1] == f'investigations:objs:{uid}']
+            self.assertEqual(membership, ['SADD' if operation == Investigations.api_register_object else 'SREM'])
+            self.assertEqual(commands.count(('HGET', f'investigations:objs:comment:{uid}', gid)), reads)
+
+        add = Investigations.api_register_object
+        remove = Investigations.api_unregister_object
+        update(add)
+        update(add)
+        linked, = self.events('add_object')
+        self.assertEqual(linked['data'], {'object_gid': gid})
+        self.assertEqual((linked['old'], linked['new']), ({'linked': False}, {'linked': True}))
+        self.assertIn(uid, Investigations.get_obj_investigations(obj['id'], obj['type'], obj['subtype']))
+
+        update(add, comment='First', reads=1)
+        update(add, comment='First', reads=1)
+        update(add)
+        update(add, comment='Second', reads=1)
+        first, second = self.events('add_object', 'add_object')
+        self.assertEqual((first['old'], first['new']), ({'comment': None}, {'comment': 'First'}))
+        self.assertEqual((second['old'], second['new']), ({'comment': 'First'}, {'comment': 'Second'}))
+
+        with patch.object(audit, 'ANALYST_ACTIVITY', 1):
+            update(add, comment='Private', reads=1)
+            update(remove, reads=1)
+            update(remove, reads=1)
+        edit, removed = self.events('add_object', 'remove_object')
+        self.assertEqual(edit['data'], {'object_gid': gid, 'changed_fields': ['comment']})
+        self.assertFalse({'old', 'new'} & edit.keys())
+        self.assertEqual(removed['data']['changed_fields'], ['comment', 'linked'])
+        self.assertEqual((removed['old'], removed['new']), ({'linked': True}, {'linked': False}))
+        self.assertNotIn(uid, Investigations.get_obj_investigations(obj['id'], obj['type'], obj['subtype']))
+
+        with patch.object(audit, 'ANALYST_ACTIVITY', 0):
+            update(add, comment='Unaudited')
+            update(remove)
+        self.events()
+
+    @patch.object(audit, 'ANALYST_ACTIVITY', 2)
+    def test_investigation_comment_read_failure_preserves_membership_change(self):
+        uid = Investigations.create_investigation(self.org, self.admin, 1, '2026-01-02', 'Links', '', 0)
+        obj = {'uuid': uid, 'type': 'mail', 'id': 'linked@example.org', 'comment': 'Saved'}
+        with patch.object(Investigations.Investigation, 'get_objects_comment', side_effect=RedisError('private')):
+            with self.assertLogs(audit.logger, level='ERROR') as logs:
+                self.assertEqual(Investigations.api_register_object(self.org, self.admin, 'admin', obj), (None, 200))
+        self.assertNotIn('private', str(logs.output))
+        added, = self.events('add_object')
+        self.assertEqual((added['old'], added['new']), ({'linked': False}, {'linked': True}))
+        investigation = Investigations.Investigation(uid)
+        self.assertEqual(investigation.get_objects_comment('mail::linked@example.org'), 'Saved')
+        investigation.delete()
+        self.events()
 
     def test_search_activity_levels(self):
         data = {'user_id': self.admin, 'indexes': [next(iter(search_engine.INDEX_NAMES))],

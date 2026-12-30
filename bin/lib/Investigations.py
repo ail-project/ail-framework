@@ -178,9 +178,6 @@ class Investigation(object):
             analysis = 0
         return {'name': name, 'description': description or '', 'date': date, 'level': int(level), 'analysis': analysis, 'tags': self.get_tags()}
 
-    def get_audit_object_state(self, gid):
-        return {'linked': r_tracking.sismember(f'investigations:objs:{self.uuid}', gid), 'comment': self.get_objects_comment(gid)}
-
     # # TODO: DATE FORMAT
     def get_meta(self, options=set(), r_str=False):
         if r_str:
@@ -272,19 +269,23 @@ class Investigation(object):
     # # TODO:  def register_object(self, Object): in OBJECT CLASS
 
     def register_object(self, obj_id, obj_type, subtype, comment=''):
-        r_tracking.sadd(f'investigations:objs:{self.uuid}', f'{obj_type}:{subtype}:{obj_id}')
-        r_tracking.sadd(f'obj:investigations:{obj_type}:{subtype}:{obj_id}', self.uuid)
+        gid = f'{obj_type}:{subtype}:{obj_id}'
+        added = r_tracking.sadd(f'investigations:objs:{self.uuid}', gid)
+        r_tracking.sadd(f'obj:investigations:{gid}', self.uuid)
         if comment:
-            self.set_objects_comment(f'{obj_type}:{subtype}:{obj_id}', comment)
+            self.set_objects_comment(gid, comment)
         timestamp = int(time.time())
         self.set_last_change(timestamp)
+        return added == 1
 
     def unregister_object(self, obj_id, obj_type, subtype):
-        r_tracking.srem(f'investigations:objs:{self.uuid}', f'{obj_type}:{subtype}:{obj_id}')
-        r_tracking.srem(f'obj:investigations:{obj_type}:{subtype}:{obj_id}', self.uuid)
-        r_tracking.hdel(f'investigations:objs:comment:{self.uuid}', f'{obj_type}:{subtype}:{obj_id}')
+        gid = f'{obj_type}:{subtype}:{obj_id}'
+        removed = r_tracking.srem(f'investigations:objs:{self.uuid}', gid)
+        r_tracking.srem(f'obj:investigations:{gid}', self.uuid)
+        r_tracking.hdel(f'investigations:objs:comment:{self.uuid}', gid)
         timestamp = int(time.time())
         self.set_last_change(timestamp)
+        return removed == 1
 
     def delete(self):
         for str_obj in self._get_objects():
@@ -593,6 +594,33 @@ def api_download_investigation(user_org, user_id, user_role, json_dict):
     res = {'filename': filename, 'objs': investigation.get_objects()}
     return res, 200
 
+def _update_object_link(investigation, user_id, obj_type, subtype, obj_id, *, comment='', remove=False):
+    auditing = user_id and audit.is_enabled('analyst')
+    gid = f'{obj_type}:{subtype}:{obj_id}'
+    previous = None
+    # An empty comment on registration leaves any existing comment untouched.
+    if auditing and (remove or comment):
+        previous = audit.read_snapshot(lambda: {'comment': investigation.get_objects_comment(gid)})
+
+    if remove:
+        changed = investigation.unregister_object(obj_id, obj_type, subtype)
+    else:
+        changed = investigation.register_object(obj_id, obj_type, subtype, comment=comment)
+
+    if not auditing or (remove and not changed):
+        return
+    old, new = {}, {}
+    if changed:
+        old['linked'] = remove
+        new['linked'] = not remove
+    if previous is not None:
+        old['comment'] = previous['comment']
+        new['comment'] = None if remove else comment
+    if old != new:
+        action = 'remove_object' if remove else 'add_object'
+        audit.log('analyst', user_id, 'investigation', action, investigation.uuid, data={'object_gid': gid}, old=old, new=new)
+
+
 def api_register_object(user_org, user_id, user_role, json_dict):
     investigation_uuid = json_dict.get('uuid', '').replace(' ', '')
     if not ail_core.is_valid_uuid_v4(investigation_uuid):
@@ -614,12 +642,8 @@ def api_register_object(user_org, user_id, user_role, json_dict):
         subtype = ''
     obj_id = json_dict.get('id', '').rstrip()
 
-    comment = json_dict.get('comment', '')
-    gid = f'{obj_type}:{subtype}:{obj_id}'
-    with audit.change('analyst', user_id, 'investigation', 'add_object', investigation_uuid,
-                      lambda: investigation.get_audit_object_state(gid), data={'object_gid': gid}):
-        res = investigation.register_object(obj_id, obj_type, subtype, comment=comment)
-    return res, 200
+    _update_object_link(investigation, user_id, obj_type, subtype, obj_id, comment=json_dict.get('comment', ''))
+    return None, 200
 
 def api_unregister_object(user_org, user_id, user_role, json_dict):
     investigation_uuid = json_dict.get('uuid', '').replace(' ', '')
@@ -638,11 +662,8 @@ def api_unregister_object(user_org, user_id, user_role, json_dict):
     if subtype == 'None':
         subtype = ''
     obj_id = json_dict.get('id', '').rstrip()
-    gid = f'{obj_type}:{subtype}:{obj_id}'
-    with audit.change('analyst', user_id, 'investigation', 'remove_object', investigation_uuid,
-                      lambda: investigation.get_audit_object_state(gid), data={'object_gid': gid}):
-        res = investigation.unregister_object(obj_id, obj_type, subtype)
-    return res, 200
+    _update_object_link(investigation, user_id, obj_type, subtype, obj_id, remove=True)
+    return None, 200
 
 ## -- API -- ##
 

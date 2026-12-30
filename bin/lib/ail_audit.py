@@ -106,7 +106,8 @@ def _client_ip(ip, request_type):
     return str(address)
 
 
-def _snapshot(snapshot):
+def read_snapshot(snapshot):
+    """Keep failures in optional audit reads from blocking the user's action."""
     try:
         return snapshot()
     except Exception as error:
@@ -117,7 +118,7 @@ def _snapshot(snapshot):
 def analyst_created(user_id, model, obj):
     """Capture initial state after the application has assigned the object's ID."""
     if is_enabled('analyst') and user_id:
-        log('analyst', user_id, model, 'create', obj.uuid, new=_snapshot(obj.get_audit_state))
+        log('analyst', user_id, model, 'create', obj.uuid, new=read_snapshot(obj.get_audit_state))
 
 
 def search(user_id, scope, query, *, count=None, filters=None, request_type='web', **metadata):
@@ -176,12 +177,12 @@ def change(category, user_id, model, action, model_id, snapshot, *, data=None, r
     # An administrator can move or delete their own account or organisation.
     org_uuid = None
     if category == 'administration':
-        org_uuid = _snapshot(lambda: r_db.hget(f'ail:user:metadata:{user_id}', 'org'))
-    old = _snapshot(snapshot) if action != 'create' else None
+        org_uuid = read_snapshot(lambda: r_db.hget(f'ail:user:metadata:{user_id}', 'org'))
+    old = read_snapshot(snapshot) if action != 'create' else None
 
     yield
 
-    new = _snapshot(snapshot) if action != 'delete' else None
+    new = read_snapshot(snapshot) if action != 'delete' else None
     if action not in ('create', 'delete') and (old is None or new is None):
         old = new = None
     log(category, user_id, model, action, model_id, data=data, old=old, new=new, org_uuid=org_uuid, request_type=request_type)
