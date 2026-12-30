@@ -21,6 +21,7 @@ sys.path.append(os.environ['AIL_BIN'])
 ##################################
 # Import Project packages
 ##################################
+from lib import ail_audit as audit
 from lib import forums_viewer
 from lib.ConfigLoader import ConfigLoader
 from lib.objects import Forums, ail_objects
@@ -115,7 +116,7 @@ def forum_explorer_forums():
             return create_json_response(meta[0], meta[1])
         # TODO CREATE OTHER TEMPLATE with NEW ENDPOINT
         subforum_icon = ail_objects.get_object_type_svg('subforum')['icon']
-        return render_template('forums_explorer_forum.html', meta=meta[0], bootstrap_label=bootstrap_label,
+        return render_template('forums_explorer_forum.html', audit_target=('object', f'forum::{forum_id}'), meta=meta[0], bootstrap_label=bootstrap_label,
                                is_admin=current_user.is_admin(), subforum_icon=subforum_icon)
 
     forums = forums_viewer.get_forums()
@@ -141,6 +142,7 @@ def forum_explorer_forum_create():
     res = forums_viewer.create_forum(request.form)
     if res[1] != 200:
         return create_json_response(res[0], res[1])
+    audit.log('administration', current_user.get_user_id(), 'forum', 'create', f"forum::{res[0]['id']}")
     return redirect(url_for('forums_explorer.forum_explorer_crawler_edit', id=res[0]['id']))
 
 
@@ -157,6 +159,7 @@ def forum_explorer_banner_edit():
         res = forums_viewer.update_forum_banner(forum_id, request.files.get('banner'))
     if res[1] != 200:
         return create_json_response(res[0], res[1])
+    audit.log('administration', current_user.get_user_id(), 'forum', 'delete_banner' if action == 'delete' else 'edit_banner', f'forum::{forum_id}')
     return redirect(url_for('forums_explorer.forum_explorer_crawler_edit', id=forum_id))
 
 
@@ -204,6 +207,7 @@ def forum_explorer_crawler_queue():
         if res[1] != 200:
             error = res[0].get('reason')
             return redirect(url_for('forums_explorer.forum_explorer_crawler_queue', id=forum_id, sample_size=sample_size, error=error))
+        audit.log('administration', current_user.get_user_id(), 'forum_crawl_queue', 'remove_item', f'forum::{forum_id}')
         success = f"Removed pending crawl item: {crawl_key}"
         return redirect(url_for('forums_explorer.forum_explorer_crawler_queue', id=forum_id, sample_size=sample_size, success=success))
 
@@ -226,6 +230,7 @@ def forum_explorer_crawler_queue_priority():
     if res[1] != 200:
         error = res[0].get('reason') or 'Unable to update crawl priority'
         return redirect(url_for('forums_explorer.forum_explorer_crawler_queue', id=forum_id, sample_size=sample_size, error=error))
+    audit.log('administration', current_user.get_user_id(), 'forum_crawl_queue', 'prioritize_item', f'forum::{forum_id}')
     success = f"Set pending crawl item priority to 100: {crawl_key}"
     return redirect(url_for('forums_explorer.forum_explorer_crawler_queue', id=forum_id, sample_size=sample_size, success=success))
 
@@ -240,6 +245,7 @@ def forum_explorer_crawler_queue_enqueue():
     if res[1] != 200:
         error = res[0].get('reason') or res[0].get('error') or 'Unable to enqueue forum crawl'
         return redirect(url_for('forums_explorer.forum_explorer_crawler_queue', id=forum_id, error=error))
+    audit.log('administration', current_user.get_user_id(), 'forum_crawl_queue', 'enqueue', f'forum::{forum_id}')
     success = f"Queued Forum URL for crawl: {res[0].get('url')}"
     return redirect(url_for('forums_explorer.forum_explorer_crawler_queue', id=forum_id, success=success))
 
@@ -252,6 +258,7 @@ def forum_explorer_crawler_queue_purge():
     if res[1] != 200:
         return create_json_response(res[0], res[1])
         # return redirect(url_for('forums_explorer.forum_explorer_crawler_queue', id=forum_id, error=res[0]))
+    audit.log('administration', current_user.get_user_id(), 'forum_crawl_queue', 'purge', f'forum::{forum_id}')
     deleted = res[0].get('deleted', {}) or {}
     success = f"Purged Forum crawl queue: pending={deleted.get('pending_count', 0)}, inflight={deleted.get('inflight_count', 0)}, active={deleted.get('active_dedup_count', 0)}"
     return redirect(url_for('forums_explorer.forum_explorer_crawler_queue', id=forum_id, success=success))
@@ -289,6 +296,7 @@ def forum_explorer_crawler_config_edit():
     res = forums_viewer.update_forum_crawl_config(forum_id, request.form)
     if res[1] != 200:
         return create_json_response(res[0], res[1])
+    audit.log('administration', current_user.get_user_id(), 'forum_crawler', 'edit', f'forum::{forum_id}')
     return redirect(url_for('forums_explorer.forum_explorer_crawler_edit', id=forum_id))
 
 
@@ -301,6 +309,7 @@ def forum_explorer_crawler_account_save():
     res = forums_viewer.save_forum_crawl_account(forum_id, account_id, request.form)
     if res[1] != 200:
         return create_json_response(res[0], res[1])
+    audit.log('administration', current_user.get_user_id(), 'forum_account', 'save', account_id, data={'forum_id': forum_id})
     return redirect(url_for('forums_explorer.forum_explorer_crawler_edit', id=forum_id))
 
 
@@ -372,6 +381,7 @@ def forum_explorer_crawler_account_interactive_cookiejar():
         error = res[0].get('error') or 'Unable to start interactive cookiejar session'
         flash(error, 'danger')
         return redirect(url_for('forums_explorer.forum_explorer_crawler_manage', id=forum_id))
+    audit.log('administration', current_user.get_user_id(), 'forum_account', 'interactive_cookiejar', account_id, data={'forum_id': forum_id})
     return redirect(url_for('crawler_splash.interactive_capture_show', uuid=res[0]['uuid']))
 
 
@@ -388,6 +398,7 @@ def forum_explorer_crawler_account_reactivate():
         error = res[0].get('error') or 'Unable to send account back to crawler queue'
         flash(error, 'danger')
         return redirect(url_for(target, id=forum_id))
+    audit.log('administration', current_user.get_user_id(), 'forum_account', 'reactivate', account_id, data={'forum_id': forum_id})
     success = f"Discarded the failed crawl and reactivated account {account_id}"
     flash(success, 'success')
     return redirect(url_for(target, id=forum_id))
@@ -444,6 +455,7 @@ def forum_explorer_crawler_account_inflight_purge():
         error = res[0].get('error')
         flash(error, 'danger')
         return redirect(url_for('forums_explorer.forum_explorer_crawler_manage', id=forum_id))
+    audit.log('administration', current_user.get_user_id(), 'forum_account', 'inflight_purge', account_id, data={'forum_id': forum_id})
     success = f"Purged current inflight crawl for account {account_id}"
     flash(success, 'success')
     return redirect(url_for('forums_explorer.forum_explorer_crawler_manage', id=forum_id))
@@ -460,6 +472,7 @@ def forum_explorer_crawler_account_inflight_resend():
         error = res[0].get('error')
         flash(error, 'danger')
         return redirect(url_for('forums_explorer.forum_explorer_crawler_manage', id=forum_id))
+    audit.log('administration', current_user.get_user_id(), 'forum_account', 'inflight_resend', account_id, data={'forum_id': forum_id})
     success = f"Queued the current crawl again for account {account_id}"
     flash(success, 'success')
     return redirect(url_for('forums_explorer.forum_explorer_crawler_manage', id=forum_id))
@@ -476,6 +489,7 @@ def forum_explorer_crawler_account_inflight_requeue():
         error = res[0].get('error')
         flash(error, 'danger')
         return redirect(url_for('forums_explorer.forum_explorer_crawler_manage', id=forum_id))
+    audit.log('administration', current_user.get_user_id(), 'forum_account', 'inflight_requeue', account_id, data={'forum_id': forum_id})
     success = f"Resent the current crawl to the queue for account {account_id} with priority 15"
     flash(success, 'success')
     return redirect(url_for('forums_explorer.forum_explorer_crawler_manage', id=forum_id))
@@ -489,6 +503,7 @@ def forum_explorer_crawler_account_delete():
     res = forums_viewer.delete_forum_crawl_account(forum_id, account_id)
     if res[1] != 200:
         return create_json_response(res[0], res[1])
+    audit.log('administration', current_user.get_user_id(), 'forum_account', 'delete', account_id, data={'forum_id': forum_id})
     return redirect(url_for('forums_explorer.forum_explorer_crawler_manage', id=forum_id))
 
 
@@ -503,7 +518,7 @@ def objects_post_translate():
     translation = request.form.get('translation')
     if target == "Don't Translate":
         target = None
-    resp = forums_viewer.api_manually_translate_post(post_id, source, target, translation)
+    resp = forums_viewer.api_manually_translate_post(post_id, source, target, translation, user_id=current_user.get_user_id())
     if resp[1] != 200:
         return create_json_response(resp[0], resp[1])
     if request.referrer:
@@ -529,7 +544,7 @@ def objects_post():
     post['extracted_matches'] = module_extractor.get_extracted_by_match(extracted)
     can_annotate = current_user.is_in_role('user_no_api')
     thread_icon = ail_objects.get_object_type_svg('forum-thread')['icon']
-    return render_template('forums_explorer_post.html', meta=post, extracted=extracted, bootstrap_label=bootstrap_label,
+    return render_template('forums_explorer_post.html', audit_target=('object', f"post::{post['id']}"), meta=post, extracted=extracted, bootstrap_label=bootstrap_label,
                            ollama_enabled=images_engine.is_ollama_enabled(), ollama_models=images_engine.get_ollama_models(),
                            all_languages=languages, translation_languages=translation_languages,
                            translation_target=target, can_annotate=can_annotate, thread_icon=thread_icon,
@@ -576,7 +591,7 @@ def forum_explorer_subforum():
         return create_json_response(meta[0], meta[1])
     subforum_icon = ail_objects.get_object_type_svg('subforum')['icon']
     thread_icon = ail_objects.get_object_type_svg('forum-thread')['icon']
-    return render_template('forums_explorer_subforum.html', meta=meta[0], bootstrap_label=bootstrap_label,
+    return render_template('forums_explorer_subforum.html', audit_target=('object', f'subforum:{subtype}:{subforum_id}'), meta=meta[0], bootstrap_label=bootstrap_label,
                            is_admin=current_user.is_admin(), subforum_icon=subforum_icon, thread_icon=thread_icon)
 
 
@@ -609,7 +624,7 @@ def forum_explorer_thread():
     languages = Language.get_all_languages()
     translation_languages = Language.get_translation_languages()
     can_annotate = current_user.is_in_role('user_no_api')
-    return render_template('forums_explorer_thread.html', meta=meta[0], bootstrap_label=bootstrap_label,
+    return render_template('forums_explorer_thread.html', audit_target=('object', f'forum-thread:{subtype}:{thread_id}'), meta=meta[0], bootstrap_label=bootstrap_label,
                            ollama_enabled=images_engine.is_ollama_enabled(),
                            ollama_models=images_engine.get_ollama_models(),
                            all_languages=languages, translation_languages=translation_languages, translation_target=target,
@@ -626,6 +641,7 @@ def forum_explorer_thread_crawl():
     result, status_code = forums_viewer.api_enqueue_forum_thread_crawl(subtype, thread_id)
     redirect_args = {'subtype': subtype, 'id': thread_id}
     if status_code == 200:
+        audit.log('administration', current_user.get_user_id(), 'forum_crawl_queue', 'enqueue', f'forum-thread:{subtype}:{thread_id}')
         redirect_args['success'] = 'Thread queued with high priority'
     else:
         error = result.get('error')
@@ -646,6 +662,7 @@ def forum_explorer_thread_url_edit():
     )
     redirect_args = {'subtype': subtype, 'id': thread_id}
     if status_code == 200:
+        audit.log('administration', current_user.get_user_id(), 'object', 'edit', f'forum-thread:{subtype}:{thread_id}', data={'changed_fields': ['url']})
         redirect_args['success'] = 'Thread URL updated'
     else:
         redirect_args['error'] = result.get('error')

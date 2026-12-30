@@ -26,8 +26,9 @@ sys.path.append(os.environ['AIL_BIN'])
 ##################################
 # Import Project packages
 ##################################
-from lib.ail_users import AILUser, kill_sessions, api_change_user_self_password, check_password_strength, check_user_role_integrity
+from lib.ail_users import AILUser, kill_sessions, api_change_user_self_password, check_email, check_password_strength, check_user_role_integrity
 from lib.ConfigLoader import ConfigLoader
+from lib import ail_audit as audit
 from lib import ail_logger
 
 
@@ -57,6 +58,19 @@ root = Blueprint('root', __name__, template_folder='templates')
 
 # ============ FUNCTIONS ============
 
+def _login_failed(username, reason):
+    # A submitted username can only identify the attempted account.
+    target = username.lower() if username and len(username) < 300 and check_email(username, full_match=True) else None
+    audit.log('authentication', None, 'user', 'login_failed', target, data={'reason': reason})
+
+
+def _login_user(user, second_factor=False):
+    user.rotate_session()
+    login_user(user)
+    user.update_last_login()
+    audit.log('authentication', user.get_user_id(), 'user', 'login', data={'2fa': second_factor})
+
+
 def get_safe_next_page(next_page):
     if not next_page or next_page in {'None', '/'}:
         return None
@@ -85,7 +99,7 @@ def get_safe_next_page(next_page):
     return next_page
 
 # ============= ROUTES ==============
-@root.route('/login', methods=['POST', 'GET'])   # TODO LOG BRUTEFORCE ATTEMPT
+@root.route('/login', methods=['POST', 'GET'])
 def login():
     current_ip = request.access_route[0]
     login_failed_ip = r_cache.get(f'failed_login_ip:{current_ip}')
@@ -98,6 +112,8 @@ def login():
             username = request.form.get('username')
             if not username:
                 username = ''
+            if request.method == 'POST':
+                _login_failed(username, 'ip_locked')
             access_logger.warning(f'Brute Force', extra={'user_id': username, 'ip_address': current_ip, 'user_agent': request.user_agent})
             logging_error = f'Max Connection Attempts reached, Please wait {wait_time}s'
             return render_template("login.html", error=logging_error)
@@ -108,6 +124,7 @@ def login():
         next_page = get_safe_next_page(request.form.get('next_page'))
 
         if password is None:
+            _login_failed(username, 'missing_password')
             return render_template("login.html", error='Password is required.')
 
         if username is not None:
@@ -118,6 +135,7 @@ def login():
             if login_failed_user_id:
                 login_failed_user_id = int(login_failed_user_id)
                 if login_failed_user_id >= LOGIN_MAX_FAILED_ATTEMPTS:
+                    _login_failed(username, 'account_locked')
                     wait_time = r_cache.ttl(f'failed_login_user_id:{username}')
                     access_logger.warning(f'Max login attempts reached', extra={'user_id': user.get_user_id(), 'ip_address': current_ip, 'user_agent': request.user_agent})
                     logging_error = f'Max Connection Attempts reached, Please wait {wait_time}s'
@@ -127,11 +145,13 @@ def login():
             password_valid = user.check_password(password)
             if user_exists and password_valid:
                 if user.is_disabled():
+                    _login_failed(username, 'disabled')
                     logging_error = 'User is disabled'
                     access_logger.info(f'Login fail: User Disabled', extra={'user_id': user.get_user_id(), 'ip_address': current_ip, 'user_agent': request.user_agent})
                     return render_template("login.html", error=logging_error)
 
                 if not check_user_role_integrity(user.get_user_id()):
+                    _login_failed(username, 'invalid_acl')
                     logging_error = 'Incorrect User ACL, Please contact your administrator'
                     access_logger.info(f'Login fail: Invalid ACL', extra={'user_id': user.get_user_id(), 'ip_address': current_ip, 'user_agent': request.user_agent})
                     return render_template("login.html", error=logging_error)
@@ -152,9 +172,7 @@ def login():
 
                 else:
                     # Login User
-                    user.rotate_session()
-                    login_user(user)
-                    user.update_last_login()
+                    _login_user(user)
                     access_logger.info(f'Login', extra={'user_id': user.get_user_id(), 'ip_address': current_ip, 'user_agent': request.user_agent})
 
                     if user.request_password_change():
@@ -178,6 +196,7 @@ def login():
                 r_cache.expire(f'failed_login_user_id:{username}', LOGIN_FAILED_TIMEOUT)
                 #
 
+                _login_failed(username, 'invalid_credentials')
                 access_logger.info(f'Login Failed', extra={'user_id': user.get_user_id(), 'ip_address': request.access_route[0], 'user_agent': request.user_agent})
 
                 logging_error = 'Login/Password Incorrect'
@@ -199,11 +218,14 @@ def verify_2fa():
     user_id = session.get('user_id', None)
     otp_expire = session.get('otp_expire', None)
 
-    if not user_id or not otp_expire:  # TODO LOG
+    if not user_id or not otp_expire:
+        if request.method == 'POST':
+            _login_failed(None, 'missing_2fa_challenge')
         return redirect(url_for('root.login'))
 
     # Check if Login is expired
-    if otp_expire < int(time.time()):  # TODO LOG
+    if otp_expire < int(time.time()):
+        _login_failed(user_id, 'expired_2fa_challenge')
         session.pop('user_id', None)
         session.pop('otp_expire', None)
         access_logger.info(f'First Login Expired', extra={'user_id': user_id, 'ip_address': request.access_route[0], 'user_agent': request.user_agent})
@@ -219,6 +241,8 @@ def verify_2fa():
 
     failed_otp_user = r_cache.get(failed_otp_user_key)
     if failed_otp_user and int(failed_otp_user) >= OTP_MAX_FAILED_ATTEMPTS:
+        if request.method == 'POST':
+            _login_failed(user_id, '2fa_locked')
         wait_time = r_cache.ttl(failed_otp_user_key)
         access_logger.warning(f'Max 2FA attempts reached', extra={'user_id': user.get_user_id(), 'ip_address': current_ip, 'user_agent': request.user_agent})
         error = f'Max 2FA attempts reached, Please wait {wait_time}s'
@@ -237,9 +261,7 @@ def verify_2fa():
             session.pop('otp_expire', None)
 
             # Login User
-            user.rotate_session()
-            login_user(user)
-            user.update_last_login()
+            _login_user(user, second_factor=True)
 
             access_logger.info(f'2FA login', extra={'user_id': user.get_user_id(), 'ip_address': request.access_route[0], 'user_agent': request.user_agent})
 
@@ -253,6 +275,7 @@ def verify_2fa():
         else:
             r_cache.incr(failed_otp_user_key)
             r_cache.expire(failed_otp_user_key, OTP_FAILED_TIMEOUT)
+            _login_failed(user_id, 'invalid_otp')
             htop_counter = user.get_htop_counter()
             access_logger.info(f'Invalid OTP', extra={'user_id': user.get_user_id(), 'ip_address': current_ip, 'user_agent': request.user_agent})
             error = "The OTP is incorrect or has expired"
@@ -268,11 +291,14 @@ def setup_2fa():
     user_id = session.get('user_id', None)
     otp_expire = session.get('otp_expire', None)
 
-    if not user_id or not otp_expire:  # TODO LOG
+    if not user_id or not otp_expire:
+        if request.method == 'POST':
+            _login_failed(None, 'missing_2fa_challenge')
         return redirect(url_for('root.login'))
 
     # Check if Login is expired
-    if otp_expire < int(time.time()):  # TODO LOG
+    if otp_expire < int(time.time()):
+        _login_failed(user_id, 'expired_2fa_challenge')
         session.pop('user_id', None)
         session.pop('otp_expire', None)
         access_logger.info(f'First Login Expired', extra={'user_id': user_id, 'ip_address': request.access_route[0], 'user_agent': request.user_agent})
@@ -289,14 +315,13 @@ def setup_2fa():
 
         if user.is_valid_otp(code):
             user.setup_2fa()
+            audit.log('authentication', user_id, 'user', 'setup_2fa', user_id)
 
             session.pop('user_id', None)
             session.pop('otp_expire', None)
 
             # Login User
-            user.rotate_session()
-            login_user(user)
-            user.update_last_login()
+            _login_user(user, second_factor=True)
 
             access_logger.info(f'2FA login', extra={'user_id': user.get_user_id(), 'ip_address': request.access_route[0], 'user_agent': request.user_agent})
 
@@ -305,6 +330,7 @@ def setup_2fa():
             else:
                 return redirect(url_for('dashboard.index'))
         else:
+            _login_failed(user_id, 'invalid_setup_otp')
             access_logger.info(f'OTP Invalid', extra={'user_id': user.get_user_id(), 'ip_address': request.access_route[0], 'user_agent': request.user_agent})
             error = "The OTP is incorrect or has expired"
             return redirect(url_for('root.setup_2fa', error=error))
@@ -350,9 +376,11 @@ def change_password():
 @root.route('/logout')
 @login_required
 def logout():
-    access_logger.info(f'Logout', extra={'user_id': current_user.get_user_id(), 'ip_address': request.access_route[0], 'user_agent': request.user_agent})
+    user_id = current_user.get_user_id()
+    access_logger.info(f'Logout', extra={'user_id': user_id, 'ip_address': request.access_route[0], 'user_agent': request.user_agent})
     current_user.kill_session()
     logout_user()
+    audit.log('authentication', user_id, 'user', 'logout')
     return redirect(url_for('root.login'))
 
 # role error template

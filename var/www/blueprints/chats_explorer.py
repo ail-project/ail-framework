@@ -20,6 +20,7 @@ sys.path.append(os.environ['AIL_BIN'])
 ##################################
 # Import Project packages
 ##################################
+from lib import ail_audit as audit
 from lib import ail_core
 from lib import chats_viewer
 from lib import forums_viewer
@@ -125,7 +126,7 @@ def chats_explorer_instance():
                 'label': Language.get_language_from_iso(code) or f'Unknown ({code})'
             })
 
-        return render_template('chat_instance.html', chat_instance=chat_instance,
+        return render_template('chat_instance.html', audit_target=('chat_instance', instance_uuid), chat_instance=chat_instance,
                                protocol=chats_viewer.get_chat_protocol_meta(chat_instance.get('protocol')),
                                language_distribution=language_distribution,
                                available_languages=available_languages)
@@ -172,7 +173,7 @@ def _render_chat_viewer(chat, endpoint, target, message_id, parent=None, **activ
     languages_stats = sorted(chats_viewer.api_get_languages_stats(chat['type'], chat['subtype'], chat['id']),
                              key=lambda language: language['value'], reverse=True)
     return render_template(
-        'chat_viewer.html', chat=chat, chat_service=chat_service, protocol=chats_viewer.get_chat_protocol_meta(protocol_id),
+        'chat_viewer.html', audit_target=('object', obj.get_global_id()), chat=chat, chat_service=chat_service, protocol=chats_viewer.get_chat_protocol_meta(protocol_id),
         endpoint=endpoint, parent_chat=parent, message_id=message_id,
         can_annotate=can_annotate, modal_add_tags=Tag.get_modal_add_tags(chat['id'], chat['type'], chat['subtype']) if can_annotate else None,
         ollama_enabled=images_engine.is_ollama_enabled(), ollama_models=images_engine.get_ollama_models(),
@@ -231,7 +232,7 @@ def chats_explorer_chat_lang():
         meta = meta[0]
         languages = Language.get_all_languages()
         translation_languages = Language.get_translation_languages()
-        return render_template('chats_explorer/user_chat_messages.html', meta=meta, bootstrap_label=bootstrap_label,
+        return render_template('chats_explorer/user_chat_messages.html', audit_target=('object', f'{chat_type}:{instance_uuid}:{chat_id}'), meta=meta, bootstrap_label=bootstrap_label,
                                ail_tags=Tag.get_modal_add_tags(meta['chat']['id'], meta['chat']['type'], meta['chat']['subtype']),
                                language=lang, all_languages=languages, translation_languages=translation_languages, translation_target=target)
 
@@ -317,8 +318,11 @@ def chats_explorer_chat_participants():
                                                         search=request.args.get('q', ''), sort=request.args.get('sort', ''))
     if status != 200:
         return create_json_response(meta, status)
+    if meta['participant_search']:
+        audit.search(current_user.get_user_id(), 'chat_participants', meta['participant_search'], count=meta['pagination']['total'],
+                     page=meta['pagination']['page'], object_gid=f'{chat_type}:{chat_subtype}:{chat_id}')
     protocol = chats_viewer.get_chat_protocol_meta(meta.get('protocol'))
-    return render_template('chat_participants.html', meta=meta, protocol=protocol)
+    return render_template('chat_participants.html', audit_target=('object', f'{chat_type}:{chat_subtype}:{chat_id}'), meta=meta, protocol=protocol)
 
 
 @chats_explorer.route("/chats/explorer/chat/download", methods=['GET'])
@@ -334,6 +338,7 @@ def chats_explorer_chat_download():
     if chat[1] != 200:
         return create_json_response(chat[0], chat[1])
     else:
+        audit.log('analyst', current_user.get_user_id(), 'object', 'export', f'chat:{instance_uuid}:{obj_id}', data={'format': 'json'})
         return jsonify(chat[0])
 
 @chats_explorer.route("/chats/explorer/subchannel/download", methods=['GET'])
@@ -349,6 +354,7 @@ def objects_subchannel_messages_download():
     if subchannel[1] != 200:
         return create_json_response(subchannel[0], subchannel[1])
     else:
+        audit.log('analyst', current_user.get_user_id(), 'object', 'export', f'chat-subchannel:{instance_uuid}:{obj_id}', data={'format': 'json'})
         return jsonify(subchannel[0])
 
 
@@ -365,6 +371,7 @@ def objects_thread_messages_download():
     if thread[1] != 200:
         return create_json_response(thread[0], thread[1])
     else:
+        audit.log('analyst', current_user.get_user_id(), 'object', 'export', f'chat-thread:{instance_uuid}:{obj_id}', data={'format': 'json'})
         return jsonify(thread[0])
 
 
@@ -387,6 +394,7 @@ def chat_monitoring_request():
             error = 'Enter a chat username, an invite link or code, or a comment.'
         else:
             cm_uuid = chats_viewer.create_chat_monitoring_requests(current_user.get_user_id(), chat_type, invite, username, description)
+            audit.log('analyst', current_user.get_user_id(), 'chat_monitoring_request', 'create', cm_uuid, data={'protocol': chat_type})
             flash(cm_uuid, 'chat-monitoring-request-created')
             return redirect(url_for('chats_explorer.chat_monitoring_request'), code=303)
     return render_template('request_chat_monitoring.html', protocols=protocols, form=request.form, error=error), 400 if error else 200
@@ -409,6 +417,7 @@ def chat_monitoring_request_done():
     if r[1] != 200:
         return create_json_response(r[0], r[1])
     else:
+        audit.log('administration', current_user.get_user_id(), 'chat_monitoring_request', 'done', m_uuid)
         return redirect(url_for('chats_explorer.chat_monitoring_requests'))
 
 @chats_explorer.route("/chats/explorer/chat/monitoring/request/reject", methods=['GET']) # TODO LOG
@@ -420,6 +429,7 @@ def chat_monitoring_request_reject():
     if r[1] != 200:
         return create_json_response(r[0], r[1])
     else:
+        audit.log('administration', current_user.get_user_id(), 'chat_monitoring_request', 'reject', m_uuid)
         return redirect(url_for('chats_explorer.chat_monitoring_requests'))
 
 @chats_explorer.route("/chats/explorer/chat/monitoring/request/delete", methods=['GET']) # TODO LOG
@@ -431,6 +441,7 @@ def chat_monitoring_request_delete():
     if r[1] != 200:
         return create_json_response(r[0], r[1])
     else:
+        audit.log('administration', current_user.get_user_id(), 'chat_monitoring_request', 'delete', m_uuid)
         return redirect(url_for('chats_explorer.chat_monitoring_requests'))
 
 #### ####
@@ -485,7 +496,7 @@ def objects_message():
     message['extracted_matches'] = module_extractor.get_extracted_by_match(extracted)
     can_annotate = current_user.is_in_role('user_no_api')
     return render_template(
-        'ChatMessage.html', message=message, chat=chat, message_page=True,
+        'ChatMessage.html', audit_target=('object', f'message::{message_id}'), message=message, chat=chat, message_page=True,
         container_url=container_url, container_label=container_label, subchannel_name=subchannel_name, subchannel_url=subchannel_url,
         all_languages=Language.get_all_languages(), translation_languages=Language.get_translation_languages(),
         translation_target=target, preferred_language=ail_users.AILUser(user_id).get_preferred_language(),
@@ -503,7 +514,7 @@ def objects_message_translate():
     translation = request.form.get('translation')
     if target == "Don't Translate":
         target = None
-    resp = chats_viewer.api_manually_translate_message(message_id, source, target, translation)
+    resp = chats_viewer.api_manually_translate_message(message_id, source, target, translation, user_id=current_user.get_user_id())
     if resp[1] != 200:
         return create_json_response(resp[0], resp[1])
     else:
@@ -592,7 +603,7 @@ def objects_user_account():
             tempolocus_holiday_predictions = activity_viewer.get_user_account_tempolocus_holiday_predictions(user_id, instance_uuid, holiday_profile=tempolocus_holiday_profile, activity_signal=tempolocus_activity_signal)
         lang_endpoint = url_for('chats_explorer.objects_user_account_lang', subtype=instance_uuid, id=user_id)
         account_context = 'forum' if is_forum_account else 'chat'
-        return render_template('user_account.html', meta=user_account, bootstrap_label=bootstrap_label,
+        return render_template('user_account.html', audit_target=('object', obj.get_global_id()), meta=user_account, bootstrap_label=bootstrap_label,
                                ail_tags=Tag.get_modal_add_tags(user_account['id'], user_account['type'], user_account['subtype']),
                                languages_stats=languages_stats, lang_endpoint=lang_endpoint, all_languages=languages,
                                tempolocus_predictions=tempolocus_predictions, tempolocus_holiday_predictions=tempolocus_holiday_predictions,
@@ -617,7 +628,7 @@ def objects_user_account_posts():
         return create_json_response(meta[0], meta[1])
     languages = Language.get_all_languages()
     translation_languages = Language.get_translation_languages()
-    return render_template('user_account_forum_posts.html', meta=meta[0], bootstrap_label=bootstrap_label,
+    return render_template('user_account_forum_posts.html', audit_target=('object', f'user-account:{instance_uuid}:{user_id}'), meta=meta[0], bootstrap_label=bootstrap_label,
                            ail_tags=Tag.get_modal_add_tags(meta[0]['user-account']['id'], meta[0]['user-account']['type'], meta[0]['user-account']['subtype']),
                            all_languages=languages, translation_languages=translation_languages, translation_target=target)
 
@@ -665,7 +676,7 @@ def objects_user_account_chat():
         meta = meta[0]
         languages = Language.get_all_languages()
         translation_languages = Language.get_translation_languages()
-        return render_template('chats_explorer/user_chat_messages.html', meta=meta, bootstrap_label=bootstrap_label,
+        return render_template('chats_explorer/user_chat_messages.html', audit_target=('object', f'user-account:{instance_uuid}:{user_id}'), meta=meta, bootstrap_label=bootstrap_label,
                                ollama_enabled=images_engine.is_ollama_enabled(),
                                ollama_models=images_engine.get_ollama_models(),
                                ail_tags=Tag.get_modal_add_tags(meta['user-account']['id'], meta['user-account']['type'], meta['user-account']['subtype']),
@@ -692,7 +703,7 @@ def objects_user_account_lang():
         meta = meta[0]
         languages = Language.get_all_languages()
         translation_languages = Language.get_translation_languages()
-        return render_template('chats_explorer/user_chat_messages.html', meta=meta, bootstrap_label=bootstrap_label,
+        return render_template('chats_explorer/user_chat_messages.html', audit_target=('object', f'user-account:{instance_uuid}:{user_id}'), meta=meta, bootstrap_label=bootstrap_label,
                                ail_tags=Tag.get_modal_add_tags(meta['user-account']['id'], meta['user-account']['type'], meta['user-account']['subtype']),
                                all_languages=languages,
                                language=lang, translation_languages=translation_languages, translation_target=target)

@@ -20,6 +20,7 @@ sys.path.append(os.environ['AIL_BIN'])
 ##################################
 # Import Project packages
 ##################################
+from lib import ail_audit as audit
 from lib import ail_logger
 from lib.exceptions import MeilisearchError
 from lib.ConfigLoader import ConfigLoader
@@ -1243,6 +1244,12 @@ def api_search(data):
 
             meta['result'] = res['_formatted']['content']
             objs.append(meta)
+    if audit.is_enabled('analyst'):
+        filters = {'from': data.get('from'), 'to': data.get('to'), 'forum_ids': forum_ids,
+                   'forum_types': forum_types, 'username_types': username_types}
+        count = result.get('totalHits', result.get('estimatedTotalHits', len(objs)))
+        audit.search(user_id, 'fulltext', to_search, count=count, indexes=indexes, page=page,
+                     sort=sort, substring=substring, filters={key: value for key, value in filters.items() if value})
     return (objs, pagination), 200
 
 ## --API-- ##

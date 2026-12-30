@@ -8,7 +8,7 @@ import sys
 from io import BytesIO
 
 from flask import render_template, request, Blueprint, abort, send_from_directory
-from flask_login import login_required
+from flask_login import login_required, current_user
 from PIL import Image as PILImage
 from PIL import UnidentifiedImageError
 from redis.exceptions import RedisError
@@ -20,6 +20,7 @@ sys.path.append(os.environ['AIL_BIN'])
 ##################################
 # Import Project packages
 ##################################
+from lib import ail_audit as audit
 from lib.objects import Images
 from lib import image_similarity
 
@@ -88,6 +89,7 @@ def objects_images_similarity_search():
                                 error = 'The uploaded image dimensions are too large.'
                             else:
                                 result = image_similarity.search_image(image_file)
+                                audit.search(current_user.get_user_id(), 'image_phash', result['phash'], count=len(result['images']))
                     except (OSError, UnidentifiedImageError, PILImage.DecompressionBombError):
                         error = 'The uploaded file is not a valid supported image.'
                     except ValueError as err:

@@ -1,0 +1,46 @@
+{% set old = event.get('old', {}) %}
+{% set new = event.get('new', {}) %}
+{% set data = event.get('data', {}) %}
+{% set gid = data.get('object_gid') %}
+{% macro value(item) -%}
+    {% if item is string %}{{ item }}{% else %}{{ item|tojson(indent=2) }}{% endif %}
+{%- endmacro %}
+<div class="audit-meta">
+    <strong>Stream ID</strong><code>{{ event.id }}</code>
+    <strong>Timestamp (UTC)</strong><span>{{ audit_time(event.timestamp) }}</span>
+    <strong>User</strong><span>{{ event.get('user_id', '—') }}</span>
+    <strong>Organisation</strong><span>{{ event.get('org_uuid', '—') }}</span>
+    <strong>IP address</strong><span>{{ event.get('ip', '—') }}</span>
+    <strong>Request</strong><span>{{ event.get('request_type', '—')|upper }}</span>
+    <strong>Model</strong><span>{{ event.model }}</span>
+    <strong>Action</strong><span>{{ event.action }}</span>
+    <strong>Model ID</strong><span>{{ event.get('model_id', '—') }}</span>
+    {% if gid %}
+        <strong>Related object</strong><a href="{{ url_for('investigations_b.get_object_gid', gid=gid) }}">{{ gid }}</a>
+    {% endif %}
+    <strong>AIL UUID</strong><span>{{ event.get('ail_uuid', '—') }}</span>
+    <strong>Schema version</strong><span>{{ event.get('version', '—') }}</span>
+</div>
+{% if fields %}
+    <h6 class="mt-4">{{ 'Initial state' if event.action == 'create' else 'Final state' if event.action == 'delete' else 'Changes' }}</h6>
+    <table class="table table-bordered table-sm audit-changes">
+        <thead><tr><th>Field</th><th>Previous value</th><th>New value</th></tr></thead>
+        <tbody>
+            {% for field in fields %}
+                <tr>
+                    <th scope="row">{{ field }}</th>
+                    <td {% if field in old %}class="audit-old"{% endif %}>{% if field in old %}<pre>{{ value(old[field]) }}</pre>{% else %}—{% endif %}</td>
+                    <td {% if field in new %}class="audit-new"{% endif %}>{% if field in new %}<pre>{{ value(new[field]) }}</pre>{% else %}—{% endif %}</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+{% endif %}
+{% if data %}
+    <h6 class="mt-4">Additional data</h6>
+    <pre class="audit-json">{{ data|tojson(indent=2) }}</pre>
+{% endif %}
+<details class="mt-3">
+    <summary>Raw JSON</summary>
+    <pre class="audit-json mt-2">{{ event|tojson(indent=2) }}</pre>
+</details>

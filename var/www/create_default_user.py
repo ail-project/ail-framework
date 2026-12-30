@@ -8,6 +8,7 @@ sys.path.append(os.environ['AIL_BIN'])
 ##################################
 # Import Project packages
 ##################################
+from lib import ail_audit as audit
 from lib import ail_orgs
 from lib import ail_users
 
@@ -26,6 +27,7 @@ if __name__ == "__main__":
     # EDIT Password
     else:
         ail_users.edit_user('admin@admin.test', user_id, password=password, chg_passwd=True)
+        audit.log('administration', None, 'user', 'reset_password', user_id, data={'api_key_rotated': True}, request_type='cli')
 
     token = ail_users.get_default_admin_token()
 

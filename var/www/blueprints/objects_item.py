@@ -21,6 +21,7 @@ sys.path.append(os.environ['AIL_BIN'])
 ##################################
 # Import Project packages
 ##################################
+from lib import ail_audit as audit
 from lib import ConfigLoader
 from lib import chats_viewer
 from lib import item_basic
@@ -114,7 +115,7 @@ def showItem():  # # TODO: support post
     extracted = module_extractor.extract(current_user.get_user_id(), 'item', '', item.id, content=meta['content'], match_uuid=match_uuid)
     extracted_matches = module_extractor.get_extracted_by_match(extracted)
 
-    return render_template("show_item.html", bootstrap_label=bootstrap_label,
+    return render_template("show_item.html", audit_target=('object', item.get_global_id()), bootstrap_label=bootstrap_label,
                            modal_add_tags=Tag.get_modal_add_tags(meta['id'], object_type='item'),
                            is_hive_connected=False,
                            ollama_enabled=images_engine.is_ollama_enabled(),
@@ -159,7 +160,9 @@ def item_download():  # # TODO: support post
     if not item_id or not item_basic.exist_item(item_id):
         abort(404)
     item = Item(item_id)
-    return send_file(item.get_raw_content(), download_name=item_id, as_attachment=True)
+    response = send_file(item.get_raw_content(), download_name=item_id, as_attachment=True)
+    audit.log('analyst', current_user.get_user_id(), 'object', 'export', item.get_global_id(), data={'format': 'raw'})
+    return response
 
 @objects_item.route("/objects/item/diff")
 @login_required

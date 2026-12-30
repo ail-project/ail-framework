@@ -11,6 +11,7 @@ sys.path.append(os.environ['AIL_BIN'])
 ##################################
 # Import Project packages
 ##################################
+from lib import ail_audit as audit
 from lib import ail_logger
 from lib.ail_core import is_valid_uuid_v4, generate_uuid
 from lib.ConfigLoader import ConfigLoader
@@ -280,6 +281,10 @@ class Organisation:
 
     def get_nb_users(self):
         return r_serv_db.scard(f'ail:org:{self.uuid}:users')
+
+    def get_audit_state(self):
+        name, description, nationality, sector, org_type = r_serv_db.hmget(f'ail:org:{self.uuid}', 'name', 'description', 'nationality', 'sector', 'type')
+        return {'name': name, 'description': description, 'nationality': nationality, 'sector': sector, 'org_type': org_type}
 
     def get_meta(self, options=set()):
         meta = {'uuid': self.uuid}
@@ -620,7 +625,8 @@ def api_create_org(creator, org_uuid, name, ip_address, user_agent, description=
         org_type = org_type.strip()
 
     org = Organisation(org_uuid)
-    org.create(creator, name, description=description, nationality=nationality, sector=sector, org_type=org_type)
+    with audit.admin_change(creator, 'organisation', 'create', org_uuid, org.get_audit_state):
+        org.create(creator, name, description=description, nationality=nationality, sector=sector, org_type=org_type)
     access_logger.info(f'Created org {org_uuid}', extra={'user_id': creator, 'ip_address': ip_address, 'user_agent': user_agent})
     return org.get_uuid(), 200
 
@@ -648,7 +654,8 @@ def api_edit_org(data, admin_id, ip_address, user_agent):
     if org_type is not None:
         org_type = org_type.strip()
     org = Organisation(org_uuid)
-    org.edit(name=name, description=description, nationality=nationality, sector=sector, org_type=org_type)
+    with audit.admin_change(admin_id, 'organisation', 'edit', org_uuid, org.get_audit_state):
+        org.edit(name=name, description=description, nationality=nationality, sector=sector, org_type=org_type)
     access_logger.warning(f'Edited org {org_uuid}', extra={'user_id': admin_id, 'ip_address': ip_address, 'user_agent': user_agent})
     return org.get_uuid(), 200
 
@@ -658,7 +665,8 @@ def api_delete_org(org_uuid, admin_id, ip_address, user_agent):  # TODO check if
         return {'status': 'error', 'reason': 'Org not found'}, 404
     access_logger.warning(f'Deleted org {org_uuid}', extra={'user_id': admin_id, 'ip_address': ip_address, 'user_agent': user_agent})
     org = Organisation(org_uuid)
-    org.delete()
+    with audit.admin_change(admin_id, 'organisation', 'delete', org_uuid, org.get_audit_state):
+        org.delete()
     return org_uuid, 200
 
 

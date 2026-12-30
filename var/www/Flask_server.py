@@ -10,7 +10,7 @@ import random
 import logging
 import logging.config
 
-from flask import Flask, render_template, jsonify, request, Request, Response, session, redirect, url_for
+from flask import Flask, g, has_request_context, render_template, jsonify, request, Request, Response, session, redirect, template_rendered, url_for
 from flask_login import LoginManager, current_user, login_user, logout_user, login_required
 from flask_sock import Sock
 from werkzeug.middleware.proxy_fix import ProxyFix
@@ -22,6 +22,7 @@ sys.path.append(os.environ['AIL_BIN'])
 from lib.ConfigLoader import ConfigLoader
 from lib.ail_users import AILUser, get_session_user
 from lib import Tag
+from lib import ail_audit as audit
 from lib import ail_core
 from lib import ail_logger
 from lib import ail_stats
@@ -209,6 +210,44 @@ def add_header(response):
 def before_request():
     if current_user.is_authenticated:
         current_user.update_last_seen()
+
+
+# ========== NAVIGATION ============
+@template_rendered.connect_via(app)
+def prepare_navigation(sender, template, context, **extra):
+    """Keep only the target of an authenticated page render, never the URL or template data."""
+    if not audit.is_enabled('navigation') or not has_request_context():
+        return
+    if not current_user.is_authenticated or request.blueprint in ('root', 'api_rest'):
+        return
+    # Audit log access is recorded separately as an administration action.
+    if request.endpoint in ('objects_item.item_preview', 'settings_b.user_hotp', 'settings_b.audit_logs', 'settings_b.audit_event'):
+        return
+    # The domain lookup form renders the requested domain directly on POST.
+    if request.method != 'GET' and not (request.method == 'POST' and request.endpoint == 'crawler_splash.showDomain'):
+        return
+    if request.headers.get('Sec-Fetch-Dest', 'document') != 'document' or request.headers.get('Sec-Fetch-Mode', 'navigate') != 'navigate':
+        return
+    # These pages reload themselves when the worker finishes. Browsers with
+    # Fetch Metadata mark a user-initiated navigation with Sec-Fetch-User.
+    if request.endpoint in ('submit.result', 'objects_browse.datasets') and 'Sec-Fetch-Mode' in request.headers and request.headers.get('Sec-Fetch-User') != '?1':
+        return
+    if request.headers.get('X-Requested-With', '').lower() == 'xmlhttprequest':
+        return
+    if any('prefetch' in request.headers.get(header, '').lower() for header in ('Purpose', 'Sec-Purpose')):
+        return
+    g.audit_target = context.get('audit_target', ('endpoint', request.endpoint))
+
+
+@app.after_request
+def audit_navigation(response):
+    """A rendered error, redirect or attachment is not a successful page view."""
+    target = g.pop('audit_target', None)
+    if target and response.status_code == 200 and response.mimetype == 'text/html' and 'Content-Disposition' not in response.headers:
+        model, model_id = target
+        data = {'endpoint': request.endpoint} if model != 'endpoint' else None
+        audit.log('navigation', current_user.get_user_id(), model, 'view', model_id, data=data)
+    return response
 
 
 # ========== ROUTES ============

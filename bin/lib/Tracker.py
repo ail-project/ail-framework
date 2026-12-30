@@ -25,6 +25,7 @@ sys.path.append(os.environ['AIL_BIN'])
 ##################################
 from packages import Date
 from lib.ail_core import get_objects_tracked, get_object_all_subtypes, get_objects_retro_hunted, validate_pagination
+from lib import ail_audit as audit
 from lib import ail_logger
 from lib import ail_orgs
 from lib import ConfigLoader
@@ -111,6 +112,14 @@ def filter_matches_by_status(tracker, objs, status='all'):
     return set(objs) & statuses[status]
 
 
+def _decode_filters(filters):
+    return json.loads(filters) if filters else {}
+
+
+def _read_blocklist(filename):
+    return get_yara_rule_content(filename) if filename else ''
+
+
 class Tracker:
     def __init__(self, tracker_uuid):
         self.uuid = tracker_uuid
@@ -161,45 +170,24 @@ class Tracker:
         else:
             self._remove_active_indexes()
 
-    def enable(self):
-        if self.is_enabled():
-            return False
-        r_tracker.srem('trackers:disabled', self.uuid)
-        if self.exists():
+    def _refresh_if_changed(self, changed):
+        if changed and self.exists():
             tracker_type = self.get_type()
             self._sync_active_indexes()
             trigger_trackers_refresh(tracker_type)
-        return True
+        return changed == 1
+
+    def enable(self):
+        return self._refresh_if_changed(r_tracker.srem('trackers:disabled', self.uuid))
 
     def disable(self):
-        if not self.is_enabled():
-            return False
-        r_tracker.sadd('trackers:disabled', self.uuid)
-        if self.exists():
-            tracker_type = self.get_type()
-            self._sync_active_indexes()
-            trigger_trackers_refresh(tracker_type)
-        return True
+        return self._refresh_if_changed(r_tracker.sadd('trackers:disabled', self.uuid))
 
     def pause(self):
-        if self.is_paused():
-            return False
-        r_tracker.sadd('trackers:paused', self.uuid)
-        if self.exists():
-            tracker_type = self.get_type()
-            self._sync_active_indexes()
-            trigger_trackers_refresh(tracker_type)
-        return True
+        return self._refresh_if_changed(r_tracker.sadd('trackers:paused', self.uuid))
 
     def resume(self):
-        if not self.is_paused():
-            return False
-        r_tracker.srem('trackers:paused', self.uuid)
-        if self.exists():
-            tracker_type = self.get_type()
-            self._sync_active_indexes()
-            trigger_trackers_refresh(tracker_type)
-        return True
+        return self._refresh_if_changed(r_tracker.srem('trackers:paused', self.uuid))
 
     def _exists_field(self, field):
         return r_tracker.hexists(f'tracker:{self.uuid}', field)
@@ -211,8 +199,7 @@ class Tracker:
         return self._get_field('blocklist')
 
     def get_blocklist_content(self):
-        filename = self.get_blocklist()
-        return get_yara_rule_content(filename) if filename else ''
+        return _read_blocklist(self.get_blocklist())
 
     def _set_field(self, field, value):
         r_tracker.hset(f'tracker:{self.uuid}', field, value)
@@ -399,11 +386,7 @@ class Tracker:
     ## -CACHE- ##
 
     def get_filters(self):
-        filters = self._get_field('filters')
-        if not filters:
-            return {}
-        else:
-            return json.loads(filters)
+        return _decode_filters(self._get_field('filters'))
 
     def set_filters(self, filters):
         if filters:
@@ -494,7 +477,10 @@ class Tracker:
         return yara.compile(filepath=os.path.join(get_yara_rules_dir(), yar_path))
 
     def get_rule_content(self):
-        yar_path = self.get_tracked()
+        return self._read_rule_content(self.get_tracked())
+
+    @staticmethod
+    def _read_rule_content(yar_path):
         yara_dir = get_yara_rules_dir()
         filename = os.path.join(yara_dir, yar_path)
         filename = os.path.realpath(filename)
@@ -505,6 +491,20 @@ class Tracker:
         with open(filename, 'r') as f:
             rule_content = f.read()
         return rule_content
+
+    def get_audit_state(self):
+        fields = ('type', 'tracked', 'level', 'description', 'filters', 'duplicate_notification', 'blocklist')
+        tracker_type, tracked, level, description, filters, duplicate_notification, blocklist = r_tracker.hmget(f'tracker:{self.uuid}', fields)
+        state = {'type': tracker_type, 'tracked': tracked, 'level': int(level or 0),
+                 'enabled': self.is_enabled(), 'paused': self.is_paused(), 'description': description or '',
+                 'filters': _decode_filters(filters), 'tags': self.get_tags(),
+                 'filter_duplicate_notification': duplicate_notification is not None}
+        if tracker_type == 'yara':
+            # Editing a custom rule replaces its contents at the same path.
+            if tracked == f'custom-rules/{self.uuid}.yar':
+                state['rule_content'] = self._read_rule_content(tracked)
+            state['blocklist_rule'] = _read_blocklist(blocklist)
+        return state
 
     def get_meta(self, options):
         if not options:
@@ -645,17 +645,19 @@ class Tracker:
         if not date:
             date = Date.get_today_date_str()
 
-        new_obj_date = r_tracker.sadd(f'tracker:objs:{self.uuid}:{date}', f'{obj_type}:{subtype}:{obj_id}')
-        r_tracker.sadd(f'obj:trackers:{obj_type}:{subtype}:{obj_id}', self.uuid)
+        obj_gid = f'{obj_type}:{subtype}:{obj_id}'
+        new_obj_date = r_tracker.sadd(f'tracker:objs:{self.uuid}:{date}', obj_gid)
+        added = r_tracker.sadd(f'obj:trackers:{obj_gid}', self.uuid)
 
         # Only save object match date - Needed for the DB Cleaner
-        r_tracker.sadd(f'obj:tracker:{obj_type}:{subtype}:{obj_id}:{self.uuid}', date)
+        r_tracker.sadd(f'obj:tracker:{obj_gid}:{self.uuid}', date)
         r_tracker.sadd(f'tracker:objs:{self.uuid}:{obj_type}', f'{subtype}:{obj_id}')
 
         if new_obj_date:
             self.update_daterange(date)
 
         self._add_to_dashboard(obj_type, subtype, obj_id)
+        return added == 1
 
     def remove(self, obj_type, subtype, obj_id):
         if not subtype:
@@ -664,14 +666,15 @@ class Tracker:
 
         for date in self.get_obj_dates(obj_type, subtype, obj_id):
             r_tracker.srem(f'tracker:objs:{self.uuid}:{date}', obj_gid)
-            r_tracker.srem(f'obj:tracker:{obj_type}:{subtype}:{obj_id}:{self.uuid}', date)
+            r_tracker.srem(f'obj:tracker:{obj_gid}:{self.uuid}', date)
 
-        r_tracker.srem(f'obj:trackers:{obj_type}:{subtype}:{obj_id}', self.uuid)
+        removed = r_tracker.srem(f'obj:trackers:{obj_gid}', self.uuid)
         r_tracker.srem(f'tracker:objs:{self.uuid}:{obj_type}', f'{subtype}:{obj_id}')
         # obj status
         self.delete_obj_status(obj_gid)
 
         self.update_daterange()
+        return removed == 1
 
     def get_objs_read(self):
         return r_tracker.smembers(f'tracker:objs:read:{self.uuid}')
@@ -1454,6 +1457,7 @@ def api_add_tracker(dict_input, org, user_id):
     tracker_uuid = create_tracker(tracker_type, to_track, org, user_id, level, description=description, filters=filters,
                                   tags=tags, mails=mails, webhook=webhook, source=source, blocklist_rule=blocklist_rule)
 
+    audit.analyst_created(user_id, 'tracker', Tracker(tracker_uuid))
     return {'tracked': to_track, 'type': tracker_type, 'uuid': tracker_uuid}, 200
 
 def api_edit_tracker(dict_input, user_org, user_id, user_role):
@@ -1542,9 +1546,10 @@ def api_edit_tracker(dict_input, user_org, user_id, user_role):
         if res:
             return res
 
-    tracker.edit(tracker_type, to_track, level, user_org, description=description, filters=filters,
-                 tags=tags, mails=mails, webhook=webhook, notification_filter_duplicate=notification_filter_duplicate,
-                 source=source, blocklist_rule=blocklist_rule)
+    with audit.change('analyst', user_id, 'tracker', 'edit', tracker_uuid, tracker.get_audit_state):
+        tracker.edit(tracker_type, to_track, level, user_org, description=description, filters=filters,
+                     tags=tags, mails=mails, webhook=webhook, notification_filter_duplicate=notification_filter_duplicate,
+                     source=source, blocklist_rule=blocklist_rule)
     return {'tracked': to_track, 'type': tracker_type, 'uuid': tracker_uuid}, 200
 
 
@@ -1555,9 +1560,10 @@ def api_delete_tracker(data, user_org, user_id, user_role):
         return res
 
     tracker = Tracker(tracker_uuid)
-    return tracker.delete(), 200
+    with audit.change('analyst', user_id, 'tracker', 'delete', tracker_uuid, tracker.get_audit_state):
+        return tracker.delete(), 200
 
-def api_set_tracker_enabled(data, user_role):
+def api_set_tracker_enabled(data, user_role, user_id=None):
     if user_role != 'admin':
         return {"status": "error", "reason": "Access Denied"}, 403
 
@@ -1576,10 +1582,9 @@ def api_set_tracker_enabled(data, user_role):
         return {"status": "error", "reason": "Invalid tracker state"}, 400
 
     tracker = Tracker(tracker_uuid)
-    if enabled:
-        tracker.enable()
-    else:
-        tracker.disable()
+    changed = tracker.enable() if enabled else tracker.disable()
+    if changed:
+        audit.log('analyst', user_id, 'tracker', 'enable' if enabled else 'disable', tracker_uuid, old={'enabled': not enabled}, new={'enabled': enabled})
     return {'uuid': tracker_uuid, 'enabled': tracker.is_enabled()}, 200
 
 def api_set_tracker_paused(data, user_org, user_id, user_role):
@@ -1598,10 +1603,9 @@ def api_set_tracker_paused(data, user_org, user_id, user_role):
         return {"status": "error", "reason": "Invalid tracker state"}, 400
 
     tracker = Tracker(tracker_uuid)
-    if paused:
-        tracker.pause()
-    else:
-        tracker.resume()
+    changed = tracker.pause() if paused else tracker.resume()
+    if changed:
+        audit.log('analyst', user_id, 'tracker', 'pause' if paused else 'resume', tracker_uuid, old={'paused': not paused}, new={'paused': paused})
     return {
         'uuid': tracker_uuid,
         'enabled': tracker.is_enabled(),
@@ -1622,9 +1626,12 @@ def api_tracker_add_object(data, user_org, user_id, user_role):
             date = None
     try:
         obj_type, subtype, obj_id = object_gid.split(':', 2)
-    except (AttributeError, IndexError):
+    except (AttributeError, ValueError):
         return {"status": "error", "reason": "Invalid Object"}, 400
-    return tracker.add(obj_type, subtype, obj_id, date=date), 200
+
+    if tracker.add(obj_type, subtype, obj_id, date=date):
+        audit.log('analyst', user_id, 'tracker', 'add_object', tracker_uuid, data={'object_gid': object_gid}, old={'linked': False}, new={'linked': True})
+    return None, 200
 
 def api_tracker_remove_object(data, user_org, user_id, user_role):
     tracker_uuid = data.get('uuid')
@@ -1636,9 +1643,21 @@ def api_tracker_remove_object(data, user_org, user_id, user_role):
     object_gid = data.get('gid')
     try:
         obj_type, subtype, obj_id = object_gid.split(':', 2)
-    except (AttributeError, IndexError):
+    except (AttributeError, ValueError):
         return {"status": "error", "reason": "Invalid Object"}, 400
-    return tracker.remove(obj_type, subtype, obj_id), 200
+
+    if tracker.remove(obj_type, subtype, obj_id):
+        audit.log('analyst', user_id, 'tracker', 'remove_object', tracker_uuid, data={'object_gid': object_gid}, old={'linked': True}, new={'linked': False})
+    return None, 200
+
+
+def _update_match_status(user_id, model, owner, object_gid, update):
+    def status():
+        return {'status': owner.get_obj_status(object_gid)}
+
+    with audit.change('analyst', user_id, model, 'object_status', owner.uuid, status, data={'object_gid': object_gid}):
+        return update(object_gid), 200
+
 
 def api_tracker_object_status_done(data, user_org, user_id, user_role):
     tracker_uuid = data.get('uuid')
@@ -1650,7 +1669,7 @@ def api_tracker_object_status_done(data, user_org, user_id, user_role):
     object_gid = data.get('gid')
     if not tracker.is_tracked_obj(object_gid):
         return {"status": "error", "reason": "Not Tracked Object"}, 404
-    return tracker.obj_done(object_gid), 200
+    return _update_match_status(user_id, 'tracker', tracker, object_gid, tracker.obj_done)
 
 def api_tracker_object_status_reject(data, user_org, user_id, user_role):
     tracker_uuid = data.get('uuid')
@@ -1662,7 +1681,7 @@ def api_tracker_object_status_reject(data, user_org, user_id, user_role):
     object_gid = data.get('gid')
     if not tracker.is_tracked_obj(object_gid):
         return {"status": "error", "reason": "Not Tracked Object"}, 404
-    return tracker.obj_reject(object_gid), 200
+    return _update_match_status(user_id, 'tracker', tracker, object_gid, tracker.obj_reject)
 
 def api_tracker_object_status_unread(data, user_org, user_id, user_role):
     tracker_uuid = data.get('uuid')
@@ -1674,7 +1693,7 @@ def api_tracker_object_status_unread(data, user_org, user_id, user_role):
     object_gid = data.get('gid')
     if not tracker.is_tracked_obj(object_gid):
         return {"status": "error", "reason": "Not Tracked Object"}, 404
-    return tracker.delete_obj_status(object_gid), 200
+    return _update_match_status(user_id, 'tracker', tracker, object_gid, tracker.delete_obj_status)
 
 def api_tracker_object_status_read(data, user_org, user_id, user_role):
     tracker_uuid = data.get('uuid')
@@ -1686,7 +1705,7 @@ def api_tracker_object_status_read(data, user_org, user_id, user_role):
     object_gid = data.get('gid')
     if not tracker.is_tracked_obj(object_gid):
         return {"status": "error", "reason": "Not Tracked Object"}, 404
-    return tracker.obj_read(object_gid), 200
+    return _update_match_status(user_id, 'tracker', tracker, object_gid, tracker.obj_read)
 
 ## -- CREATE TRACKER -- ##
 
@@ -1993,8 +2012,6 @@ def get_yara_rule_content_restapi(request_dict):
 ######################
 #### RETRO - HUNT ####
 
-# state: pending/running/completed/paused
-
 class RetroHunt:
 
     def __init__(self, task_uuid):
@@ -2013,8 +2030,7 @@ class RetroHunt:
         return self._get_field('blocklist')
 
     def get_blocklist_content(self):
-        filename = self.get_blocklist()
-        return get_yara_rule_content(filename) if filename else ''
+        return _read_blocklist(self.get_blocklist())
 
     def _set_field(self, field, value):
         return r_tracker.hset(f'retro_hunt:{self.uuid}', field, value)
@@ -2113,11 +2129,7 @@ class RetroHunt:
             return 30  # # TODO: FIXME use instance limit
 
     def get_filters(self):
-        filters = self._get_field('filters')
-        if not filters:
-            return {}
-        else:
-            return json.loads(filters)
+        return _decode_filters(self._get_field('filters'))
 
     def set_filters(self, filters):
         if filters:
@@ -2132,12 +2144,23 @@ class RetroHunt:
     def get_state(self):
         return self._get_field('state')
 
-    def _set_state(self, new_state):
-        curr_state = self.get_state()
-        if curr_state:
-            r_tracker.srem(f'retro_hunt:task:{curr_state}', self.uuid)
-        r_tracker.sadd(f'retro_hunts:{new_state}', self.uuid)
-        self._set_field('state', new_state)
+    def _set_state(self, new_state, *, from_states):
+        """Return the committed (old, new) states, or None for a rejected transition."""
+        key = f'retro_hunt:{self.uuid}'
+
+        def transition(pipe):
+            # A worker may be starting or finishing while the user requests a pause.
+            current = pipe.hget(key, 'state')
+            if current not in from_states:
+                return None
+            pipe.multi()
+            if current:
+                pipe.srem(f'retro_hunts:{current}', self.uuid)
+            pipe.sadd(f'retro_hunts:{new_state}', self.uuid)
+            pipe.hset(key, 'state', new_state)
+            return current, new_state
+
+        return r_tracker.transaction(transition, key, value_from_callable=True)
 
     def get_rule(self, r_compile=False):
         rule = self._get_field('rule')
@@ -2146,6 +2169,17 @@ class RetroHunt:
             rule_dict = {self.uuid: os.path.join(get_yara_rules_dir(), rule)}
             rule = yara.compile(filepaths=rule_dict)
         return rule
+
+    def get_audit_state(self):
+        fields = ('name', 'description', 'level', 'rule', 'timeout', 'filters', 'blocklist')
+        name, description, level, rule, timeout, filters, blocklist = r_tracker.hmget(f'retro_hunt:{self.uuid}', fields)
+        custom = rule == f'custom-rules/{self.uuid}.yar'
+        state = {'name': name, 'description': description or '', 'level': int(level) or 1,
+                 'type': 'yara_custom' if custom else 'yara_default', 'rule': rule, 'timeout': int(timeout or 30),
+                 'filters': _decode_filters(filters), 'tags': self.get_tags(), 'blocklist_rule': _read_blocklist(blocklist)}
+        if custom:
+            state['rule_content'] = get_yara_rule_content(rule)
+        return state
 
     # add timeout ?
     def get_meta(self, options=set()):
@@ -2191,34 +2225,36 @@ class RetroHunt:
         return meta
 
     def is_paused(self):
-        return r_tracker.sismember('retro_hunts:paused', self.uuid)
+        return self.get_state() == 'paused'
 
     def to_pause(self):
-        to_pause = r_cache.hget(f'retro_hunt:{self.uuid}', 'pause')
-        if to_pause:
-            return True
-        else:
-            return False
+        return bool(r_cache.hget(f'retro_hunt:{self.uuid}', 'pause')) and self.is_paused()
 
     def pause(self):
-        self._set_state('paused')
-        r_cache.hset(f'retro_hunt:{self.uuid}', 'pause', time.time())
-        self.clear_cache()
+        states = self._set_state('paused', from_states=('pending', 'running'))
+        if states:
+            # Keep the signal and current progress available until the task resumes.
+            r_cache.hset(f'retro_hunt:{self.uuid}', 'pause', time.time())
+        return states
 
     def resume(self):
-        r_cache.hdel(f'retro_hunt:{self.uuid}', 'pause')
-        self._set_state('pending')
+        states = self._set_state('pending', from_states=('paused',))
+        if states:
+            r_cache.hdel(f'retro_hunt:{self.uuid}', 'pause')
+        return states
 
     def is_running(self):
-        return r_tracker.sismember('retro_hunts:running', self.uuid)
+        return self.get_state() == 'running'
 
-    def run(self): # TODO ADD MORE CHECK
-        self._set_state('running')
+    def run(self):
+        return bool(self._set_state('running', from_states=('pending',)))
 
     def complete(self):
-        self._set_state('completed')
+        if not self._set_state('completed', from_states=('running',)):
+            return False
         self.clear_cache()
         r_tracker.hdel(f'retro_hunt:{self.uuid}', 'last')
+        return True
 
     def get_progress(self):
         if self.get_state() == 'completed':
@@ -2432,7 +2468,7 @@ class RetroHunt:
         # add to pending tasks
         if state not in ('pending', 'completed', 'paused'):
             state = 'pending'
-        self._set_state(state)
+        self._set_state(state, from_states=(None,))
         self._add_to_owner_dashboard(user_id)
 
     def delete_objs(self):
@@ -2449,7 +2485,8 @@ class RetroHunt:
         r_tracker.delete(f'retro_hunts:objs:fp:{self.uuid}')
 
     def delete(self):
-        if self.is_running() and self.get_state() not in ['completed', 'paused']:
+        state = self.get_state()
+        if state == 'running':
             self.pause()
             return None
 
@@ -2469,7 +2506,8 @@ class RetroHunt:
         self._remove_from_owner_dashboard()
         self.delete_level()
 
-        r_tracker.srem('retro_hunts:pending', self.uuid)
+        if state in ('pending', 'paused', 'completed'):
+            r_tracker.srem(f'retro_hunts:{state}', self.uuid)
         r_tracker.delete(f'retro_hunts:{self.uuid}')
         r_tracker.delete(f'retro_hunt:tags:{self.uuid}')
         r_tracker.delete(f'retro_hunt:mails:{self.uuid}')
@@ -2479,9 +2517,6 @@ class RetroHunt:
             self.remove(obj[0], obj[1], obj[2])
 
         r_tracker.srem('retro_hunts:all', self.uuid)
-        r_tracker.srem('retro_hunts:pending', self.uuid)
-        r_tracker.srem('retro_hunts:paused', self.uuid)
-        r_tracker.srem('retro_hunts:completed', self.uuid)
 
         self.clear_cache()
         return self.uuid
@@ -2578,10 +2613,9 @@ def reindex_retro_hunt_owner_dashboard():
 
 def get_retro_hunt_task_to_start():
     task_uuid = r_tracker.spop('retro_hunts:pending')
-    if task_uuid:
-        retro_hunt = RetroHunt(task_uuid)
-        retro_hunt.run()
-    return task_uuid
+    if task_uuid and RetroHunt(task_uuid).run():
+        return task_uuid
+    return None
 
 ## Metadata ##
 
@@ -2645,10 +2679,11 @@ def api_edit_retro_hunt_task(data, user_org, user_id, user_role):
     if level not in {1, 2}:
         return {'status': 'error', 'reason': 'Invalid level'}, 400
 
-    retro_hunt.edit(name, description, level=level, org_uuid=user_org)
+    with audit.change('analyst', user_id, 'retro_hunt', 'edit', task_uuid, retro_hunt.get_audit_state):
+        retro_hunt.edit(name, description, level=level, org_uuid=user_org)
     return {'uuid': task_uuid}, 200
 
-def api_pause_retro_hunt_task(user_org, user_id, user_role, task_uuid):
+def _api_set_retro_hunt_paused(user_org, user_id, user_role, task_uuid, *, paused):
     res = api_check_retro_hunt_task_uuid(task_uuid)
     if res:
         return res
@@ -2656,25 +2691,18 @@ def api_pause_retro_hunt_task(user_org, user_id, user_role, task_uuid):
     res = api_check_retro_hunt_acl(retro_hunt, user_org, user_id, user_role, 'edit')
     if res:
         return res
-    task_state = retro_hunt.get_state()
-    if task_state not in ['pending', 'running']:
-        return {"status": "error", "reason": f"Task {task_uuid} not paused, current state: {task_state}"}, 400
-    retro_hunt.pause()
+    states = retro_hunt.pause() if paused else retro_hunt.resume()
+    if not states:
+        return {"status": "error", "reason": f"Task {task_uuid} not paused, current state: {retro_hunt.get_state()}"}, 400
+    old, new = states
+    audit.log('analyst', user_id, 'retro_hunt', 'pause' if paused else 'resume', task_uuid, old={'state': old}, new={'state': new})
     return task_uuid, 200
 
+def api_pause_retro_hunt_task(user_org, user_id, user_role, task_uuid):
+    return _api_set_retro_hunt_paused(user_org, user_id, user_role, task_uuid, paused=True)
+
 def api_resume_retro_hunt_task(user_org, user_id, user_role, task_uuid):
-    res = api_check_retro_hunt_task_uuid(task_uuid)
-    if res:
-        return res
-    retro_hunt = RetroHunt(task_uuid)
-    res = api_check_retro_hunt_acl(retro_hunt, user_org, user_id, user_role, 'edit')
-    if res:
-        return res
-    if not retro_hunt.is_paused():
-        return {"status": "error",
-                "reason": f"Task {task_uuid} not paused, current state: {retro_hunt.get_state()}"}, 400
-    retro_hunt.resume()
-    return task_uuid, 200
+    return _api_set_retro_hunt_paused(user_org, user_id, user_role, task_uuid, paused=False)
 
 def api_validate_rule_to_add(rule, rule_type):
     if rule_type == 'yara_custom':
@@ -2779,6 +2807,7 @@ def api_create_retro_hunt_task(dict_input, user_org, user_id):
 
     task_uuid = create_retro_hunt(user_org, user_id, level, name, task_type, rule, description=description,
                                   mails=mails, tags=tags, timeout=30, filters=filters, source=source, blocklist_rule=blocklist_rule)
+    audit.analyst_created(user_id, 'retro_hunt', RetroHunt(task_uuid))
     return {'name': name, 'rule': rule, 'type': task_type, 'uuid': task_uuid}, 200
 
 def api_delete_retro_hunt_task(user_org, user_id, user_role, task_uuid):
@@ -2789,10 +2818,11 @@ def api_delete_retro_hunt_task(user_org, user_id, user_role, task_uuid):
     res = api_check_retro_hunt_acl(retro_hunt, user_org, user_id, user_role, 'delete')
     if res:
         return res
-    if retro_hunt.is_running() and retro_hunt.get_state() not in ['completed', 'paused']:
+    if retro_hunt.is_running():
         return {"status": "error", "reason": "You can't delete a running task"}, 400
     else:
-        return retro_hunt.delete(), 200
+        with audit.change('analyst', user_id, 'retro_hunt', 'delete', task_uuid, retro_hunt.get_audit_state):
+            return retro_hunt.delete(), 200
 
 def api_retro_hunt_object_status_done(data, user_org, user_id, user_role):
     retro_uuid = data.get('uuid')
@@ -2806,7 +2836,7 @@ def api_retro_hunt_object_status_done(data, user_org, user_id, user_role):
     object_gid = data.get('gid')
     if not retro_hunt.is_retro_hunted_obj(object_gid):
         return {"status": "error", "reason": "Not Retro Hunted Object"}, 404
-    return retro_hunt.obj_done(object_gid), 200
+    return _update_match_status(user_id, 'retro_hunt', retro_hunt, object_gid, retro_hunt.obj_done)
 
 def api_retro_hunt_object_status_reject(data, user_org, user_id, user_role):
     retro_uuid = data.get('uuid')
@@ -2820,7 +2850,7 @@ def api_retro_hunt_object_status_reject(data, user_org, user_id, user_role):
     object_gid = data.get('gid')
     if not retro_hunt.is_retro_hunted_obj(object_gid):
         return {"status": "error", "reason": "Not Retro Hunted Object"}, 404
-    return retro_hunt.obj_reject(object_gid), 200
+    return _update_match_status(user_id, 'retro_hunt', retro_hunt, object_gid, retro_hunt.obj_reject)
 
 def api_retro_hunt_object_status_unread(data, user_org, user_id, user_role):
     retro_uuid = data.get('uuid')
@@ -2834,7 +2864,7 @@ def api_retro_hunt_object_status_unread(data, user_org, user_id, user_role):
     object_gid = data.get('gid')
     if not retro_hunt.is_retro_hunted_obj(object_gid):
         return {"status": "error", "reason": "Not Retro Hunted Object"}, 404
-    return retro_hunt.delete_obj_status(object_gid), 200
+    return _update_match_status(user_id, 'retro_hunt', retro_hunt, object_gid, retro_hunt.delete_obj_status)
 
 def api_retro_hunt_object_status_read(data, user_org, user_id, user_role):
     retro_uuid = data.get('uuid')
@@ -2848,7 +2878,7 @@ def api_retro_hunt_object_status_read(data, user_org, user_id, user_role):
     object_gid = data.get('gid')
     if not retro_hunt.is_retro_hunted_obj(object_gid):
         return {"status": "error", "reason": "Not Retro Hunted Object"}, 404
-    return retro_hunt.obj_read(object_gid), 200
+    return _update_match_status(user_id, 'retro_hunt', retro_hunt, object_gid, retro_hunt.obj_read)
 
 def api_retro_hunt_remove_object(data, user_org, user_id, user_role):
     retro_uuid = data.get('uuid')
@@ -2862,7 +2892,9 @@ def api_retro_hunt_remove_object(data, user_org, user_id, user_role):
     object_gid = data.get('gid')
     if not retro_hunt.is_retro_hunted_obj(object_gid):
         return {"status": "error", "reason": "Not Retro Hunted Object"}, 404
-    return retro_hunt.remove(object_gid), 200
+    result = retro_hunt.remove(object_gid)
+    audit.log('analyst', user_id, 'retro_hunt', 'remove_object', retro_uuid, data={'object_gid': object_gid})
+    return result, 200
 
 ################################################################################
 ################################################################################

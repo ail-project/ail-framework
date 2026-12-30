@@ -23,6 +23,7 @@ from PIL import Image, UnidentifiedImageError
 ##################################
 # Import Project packages
 ##################################
+from lib import ail_audit as audit
 from lib import ail_core, dataset_archives, image_similarity, pdfa
 from lib.ConfigLoader import ConfigLoader
 from lib.ail_queues import UNTRACKED_MODULES, get_processed_obj, submission_progress_ttl, timeout_queue_obj, update_submission_progress
@@ -264,7 +265,7 @@ def submit(owner, text, uploads, *, dataset_id='', parent='', name='', archive_p
     try:
         if archive_password:
             cache.set(f'submit:archive:password:{job_id}', archive_password, ex=ARCHIVE_PASSWORD_TTL)
-        return _enqueue(job_id, record)
+        return _enqueue(job_id, record, upload_count=len(uploads))
     except Exception:
         _discard_uploads(UPLOAD_DIR / job_id)
         if archive_password:
@@ -272,7 +273,7 @@ def submit(owner, text, uploads, *, dataset_id='', parent='', name='', archive_p
         raise
 
 
-def _enqueue(job_id, record):
+def _enqueue(job_id, record, *, upload_count=None):
     owner = record['owner']
     created = record['created']
     with db.pipeline() as pipe:
@@ -281,6 +282,17 @@ def _enqueue(job_id, record):
         pipe.zadd('submit:all', {job_id: created})
         pipe.sadd('submitted:uuid', job_id)
         pipe.execute()
+
+    # One accepted job is one user action. The receipt name can contain pasted text.
+    if audit.is_enabled('analyst'):
+        data = {'type': record['kind']}
+        if record.get('root'):
+            data['object_gid'] = record['root']
+        if record['kind'] == 'dataset':
+            data.update(count=upload_count, new_dataset=bool(record.get('new')))
+            if record['parent'] != 'root':
+                data['parent_uuid'] = record['parent']
+        audit.log('analyst', owner, 'submission', 'create', job_id, data=data)
     return job_id
 
 

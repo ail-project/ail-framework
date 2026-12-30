@@ -22,6 +22,7 @@ sys.path.append(os.environ['AIL_FLASK'])
 ##################################
 # Import Project packages
 ##################################
+from lib import ail_audit
 from lib import ail_users
 from lib import ail_logger
 from lib.ConfigLoader import ConfigLoader
@@ -53,6 +54,10 @@ class TestApiCrawler(unittest.TestCase):
             raise unittest.SkipTest("Flask app not initialized")
         self.app = app
         self.client = app.test_client()
+        # Deliberately rejected test requests must stay out of the instance audit stream.
+        auditing = patch.object(ail_audit, 'ENABLED', False)
+        auditing.start()
+        self.addCleanup(auditing.stop)
         
         # Get a valid test token
         try:

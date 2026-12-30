@@ -9,7 +9,7 @@ import os
 import sys
 
 from flask import Flask, render_template, jsonify, request, Blueprint, redirect, url_for, abort
-from flask_login import login_required
+from flask_login import login_required, current_user
 
 sys.path.append('modules')
 import Flask_config
@@ -22,6 +22,7 @@ sys.path.append(os.environ['AIL_BIN'])
 # Import Project packages
 ##################################
 from packages import Date
+from lib import ail_audit as audit
 from lib import Tag
 from lib.objects import ail_objects
 
@@ -64,6 +65,7 @@ def taxonomy_enable():
     if res:
         return jsonify(res[0]), res[1]
     else:
+        audit.log('administration', current_user.get_user_id(), 'taxonomy', 'enable', taxonomy)
         return redirect(url_for('tags_ui.tags_taxonomy', taxonomy=taxonomy))
 
 @tags_ui.route('/tag/taxonomy/disable')
@@ -75,6 +77,7 @@ def taxonomy_disable():
     if res:
         return jsonify(res[0]), res[1]
     else:
+        audit.log('administration', current_user.get_user_id(), 'taxonomy', 'disable', taxonomy)
         return redirect(url_for('tags_ui.tags_taxonomy', taxonomy=taxonomy))
 
 @tags_ui.route('/tag/taxonomy/enable_tags')
@@ -87,6 +90,7 @@ def taxonomy_enable_tags():
     if res:
         return jsonify(res[0]), 1
     else:
+        audit.log('administration', current_user.get_user_id(), 'taxonomy', 'enable_tags', taxonomy, data={'count': len(tags)})
         return redirect(url_for('tags_ui.tags_taxonomy', taxonomy=taxonomy))
 
 @tags_ui.route('/tag/galaxies')
@@ -128,6 +132,7 @@ def galaxy_enable():
     if res:
         return jsonify(res[0]), res[1]
     else:
+        audit.log('administration', current_user.get_user_id(), 'galaxy', 'enable', galaxy)
         return redirect(url_for('tags_ui.tags_galaxy', galaxy=galaxy))
 
 @tags_ui.route('/tag/galaxy/disable')
@@ -139,6 +144,7 @@ def galaxy_disable():
     if res:
         return jsonify(res[0]), res[1]
     else:
+        audit.log('administration', current_user.get_user_id(), 'galaxy', 'disable', galaxy)
         return redirect(url_for('tags_ui.tags_galaxy', galaxy=galaxy))
 
 @tags_ui.route('/tag/galaxy/enable_tags')
@@ -151,6 +157,7 @@ def galaxy_enable_tags():
     if res:
         return jsonify(res[0]), 1
     else:
+        audit.log('administration', current_user.get_user_id(), 'galaxy', 'enable_tags', galaxy, data={'count': len(tags)})
         return redirect(url_for('tags_ui.tags_galaxy', galaxy=galaxy))
 
 
@@ -159,6 +166,16 @@ def galaxy_enable_tags():
 @login_read_only
 def get_all_tags_enabled():
     return jsonify(Tag.get_enabled_tags_with_synonyms_ui())
+
+def _log_tag_changes(action, object_gid, changed_tags):
+    if not changed_tags:
+        return
+    old = {'count': 0, 'tags': []}
+    new = {'count': len(changed_tags), 'tags': changed_tags}
+    if action == 'remove_tag':
+        old, new = new, old
+    audit.log('analyst', current_user.get_user_id(), 'object', action, object_gid, old=old, new=new)
+
 
 @tags_ui.route('/tag/confirm')
 @login_required
@@ -171,7 +188,9 @@ def tag_confirm():
     obj = ail_objects.get_object(obj_type, subtype, obj_id)
     if not obj.exists():
         abort(404)
-    Tag.confirm_tag(tag, obj)
+    changed_tags = set() if audit.is_enabled('analyst') else None
+    Tag.confirm_tag(tag, obj, changed_tags=changed_tags)
+    _log_tag_changes('confirm_tag', obj.get_global_id(), changed_tags)
 
     if request.referrer:
         return redirect(request.referrer)
@@ -190,11 +209,12 @@ def add_tags():
     list_tag = request.args.getlist('tags[]') or request.args.get('tags', '').split(',')
     list_tag_galaxies = request.args.getlist('tagsgalaxies[]') or request.args.get('tagsgalaxies', '').split(',')
 
-    res = Tag.api_add_obj_tags(tags=list_tag, galaxy_tags=list_tag_galaxies,
-                               object_id=object_id, object_type=object_type, object_subtype=object_subtype)
-    # error
+    changed_tags = set() if audit.is_enabled('analyst') else None
+    res = Tag.api_add_obj_tags(tags=list_tag, galaxy_tags=list_tag_galaxies, object_id=object_id,
+                               object_type=object_type, object_subtype=object_subtype, changed_tags=changed_tags)
     if res[1] != 200:
         return jsonify(res[0]), res[1]
+    _log_tag_changes('add_tags', f'{object_type}:{object_subtype}:{object_id}', changed_tags)
 
     if request.referrer:
         return redirect(request.referrer)
@@ -210,9 +230,11 @@ def delete_tag():
     object_id = request.args.get('id')
     tag = request.args.get('tag')
 
-    res = Tag.api_delete_obj_tags(tags=[tag], object_id=object_id, object_type=object_type, subtype=subtype)
+    changed_tags = set() if audit.is_enabled('analyst') else None
+    res = Tag.api_delete_obj_tags(tags=[tag], object_id=object_id, object_type=object_type, subtype=subtype, changed_tags=changed_tags)
     if res[1] != 200:
         return str(res[0])
+    _log_tag_changes('remove_tag', f'{object_type}:{subtype}:{object_id}', changed_tags)
     if request.referrer:
         return redirect(request.referrer)
     else:
@@ -384,6 +406,8 @@ def get_obj_by_tags():
 
     # TODO REPLACE ME
     dict_obj = Tag.get_obj_by_tags(object_type, list_tag, date_from=date_from, date_to=date_to, page=page)
+    audit.search(current_user.get_user_id(), 'tags', list_tag, count=dict_obj.get('nb_all_elem', 0), object_type=object_type,
+                 page=page, filters={'from': date_from, 'to': date_to})
     # print(dict_obj)
 
     if dict_obj['tagged_obj']:
@@ -436,7 +460,9 @@ def auto_push_post():
     tag_enabled_misp = request.form.getlist('tag_enabled_misp')
     tag_enabled_hive = request.form.getlist('tag_enabled_hive')
 
-    Tag.api_add_auto_push_enabled_tags({'misp_tags': tag_enabled_misp, 'thehive_tags': tag_enabled_hive})
+    res = Tag.api_add_auto_push_enabled_tags({'misp_tags': tag_enabled_misp, 'thehive_tags': tag_enabled_hive})
+    if not res:
+        audit.log('administration', current_user.get_user_id(), 'auto_push', 'edit', data={'misp_count': len(tag_enabled_misp), 'thehive_count': len(tag_enabled_hive)})
     return redirect(url_for('tags_ui.auto_push'))
 
 @tags_ui.route("/tags/auto_push/misp/enable")
@@ -444,6 +470,7 @@ def auto_push_post():
 @login_admin
 def enable_misp_auto_push():
     Tag.enable_auto_push('misp')
+    audit.log('administration', current_user.get_user_id(), 'auto_push', 'enable', 'misp')
     return redirect(url_for('tags_ui.auto_push'))
 
 @tags_ui.route("/tags/auto_push/misp/disable")
@@ -451,6 +478,7 @@ def enable_misp_auto_push():
 @login_admin
 def disable_misp_auto_push():
     Tag.disable_auto_push('misp')
+    audit.log('administration', current_user.get_user_id(), 'auto_push', 'disable', 'misp')
     return redirect(url_for('tags_ui.auto_push'))
 
 @tags_ui.route("/tags/auto_push/thehive/enable")
@@ -458,6 +486,7 @@ def disable_misp_auto_push():
 @login_admin
 def enable_hive_auto_push():
     Tag.enable_auto_push('thehive')
+    audit.log('administration', current_user.get_user_id(), 'auto_push', 'enable', 'thehive')
     return redirect(url_for('tags_ui.auto_push'))
 
 @tags_ui.route("/tags/auto_push/thehive/disable")
@@ -465,4 +494,5 @@ def enable_hive_auto_push():
 @login_admin
 def disable_hive_auto_push():
     Tag.disable_auto_push('thehive')
+    audit.log('administration', current_user.get_user_id(), 'auto_push', 'disable', 'thehive')
     return redirect(url_for('tags_ui.auto_push'))

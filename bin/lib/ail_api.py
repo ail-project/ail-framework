@@ -10,6 +10,7 @@ sys.path.append(os.environ['AIL_BIN'])
 # Import Project packages
 ##################################
 from lib.ConfigLoader import ConfigLoader
+from lib import ail_audit as audit
 from lib import ail_users
 
 config_loader = ConfigLoader()
@@ -65,24 +66,33 @@ def is_brute_force_protected(ip_address):
 
 #### --Brute Force Protection-- ####
 
-def authenticate_user(token, ip_address):
+def _login_failed(reason):
+    audit.log('authentication', None, 'user', 'login_failed', data={'reason': reason}, request_type='api')
+
+
+def authenticate_user(token, ip_address, *, return_user_id=False):
     if is_brute_force_protected(ip_address):
         ip_ttl = get_brute_force_ttl(ip_address)
+        _login_failed('ip_locked')
         return {'status': 'error', 'reason': f'Max Connection Attempts reached, Please wait {ip_ttl}s'}, 401
 
     try:
         if len(token) != 55:
+            _login_failed('malformed_token')
             return {'status': 'error', 'reason': 'Invalid Token Length, required==55'}, 400
         if not check_token_format(token):
+            _login_failed('malformed_token')
             return {'status': 'error', 'reason': 'Malformed Authentication String'}, 400
 
         if is_valid_token(token):
-            ail_users.update_user_last_seen_api(get_user_from_token(token))
-            return True, 200
+            user_id = get_user_from_token(token)
+            ail_users.update_user_last_seen_api(user_id)
+            return (user_id if return_user_id else True), 200
         # Failed Login
         else:
             incr_failed_login(ip_address)
+            _login_failed('invalid_token')
             return {'status': 'error', 'reason': 'Authentication failed'}, 401
-    except Exception as e:
-        print(e)  # TODO Logs
+    except Exception:
+        _login_failed('authentication_error')
         return {'status': 'error', 'reason': 'Malformed Authentication String'}, 400

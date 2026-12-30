@@ -20,6 +20,7 @@ sys.path.append(os.environ['AIL_BIN'])
 ##################################
 # Import Project packages
 ##################################
+from lib import ail_audit as audit
 from lib import ail_logger
 from lib import ail_orgs
 from lib import Language
@@ -124,13 +125,11 @@ def remove_default_password():
 
 ## --PASSWORDS-- ##
 
-def check_email(email):
+def check_email(email, *, full_match=False):
     email_regex = re.compile(r'[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,6}')
-    result = email_regex.match(email)
-    if result:
-        return True
-    else:
-        return False
+    if full_match:
+        return bool(email_regex.fullmatch(email))
+    return bool(email_regex.match(email))
 
 def is_valid_rulezet_api_key(api_key):
     if not api_key:
@@ -388,7 +387,6 @@ def create_user(user_id, password=None, admin_id=None, chg_passwd=True, org_uuid
             exporter.export(user_id, new_password)
 
 # TODO edit_org
-# TODO LOG
 def edit_user(admin_id, user_id, password=None, chg_passwd=False, org_uuid=None, edit_otp=False, otp=True, role=None, send_email=False):
     if send_email and not password:
         password = gen_password()
@@ -479,6 +477,11 @@ class AILUser(UserMixin):
 
     def get_org(self):
         return get_user_org(self.user_id)
+
+    def get_audit_state(self):
+        role, org, user_2fa = r_serv_db.hmget(f'ail:user:metadata:{self.user_id}', 'role', 'org', '2fa')
+        two_factor = is_2fa_enabled() or int(user_2fa or 0) == 1
+        return {'role': role, 'org': org, '2fa': two_factor, 'is_disabled': self.is_disabled()}
 
     def get_nb_cookiejars(self):
         return r_crawler.scard(f'cookiejars:user:{self.user_id}')
@@ -719,6 +722,7 @@ def api_get_user_hotp(user_id, nb=20):
     if not user.exists():
         return {'status': 'error', 'reason': 'User not found'}, 404
     hotp = get_user_hotp_code(user_id, nb=nb)
+    audit.log('authentication', user_id, 'user', 'view_hotp', user_id)
     return hotp, 200
 
 def api_logout_user(admin_id, user_id, ip_address, user_agent):
@@ -726,11 +730,15 @@ def api_logout_user(admin_id, user_id, ip_address, user_agent):
     if not user.exists():
         return {'status': 'error', 'reason': 'User not found'}, 404
     access_logger.info(f'Logout user {user_id}', extra={'user_id': admin_id, 'ip_address': ip_address, 'user_agent': user_agent})
-    return user.kill_session(), 200
+    user.kill_session()
+    audit.log('administration', admin_id, 'user', 'force_logout', user_id)
+    return None, 200
 
 def api_logout_users(admin_id, ip_address, user_agent):
     access_logger.info('Logout all users', extra={'user_id': admin_id, 'ip_address': ip_address, 'user_agent': user_agent})
-    return kill_sessions(), 200
+    kill_sessions()
+    audit.log('administration', admin_id, 'user', 'force_logout_all')
+    return None, 200
 
 def api_disable_user(admin_id, user_id, ip_address, user_agent):
     user = AILUser(user_id)
@@ -739,7 +747,9 @@ def api_disable_user(admin_id, user_id, ip_address, user_agent):
     if user.is_disabled():
         return {'status': 'error', 'reason': 'User is already disabled'}, 400
     access_logger.info(f'Disable User {user_id}', extra={'user_id': admin_id, 'ip_address': ip_address, 'user_agent': user_agent})
-    return user.disable_user(), 200
+    user.disable_user()
+    audit.log('administration', admin_id, 'user', 'disable', user_id)
+    return None, 200
 
 def api_enable_user(admin_id, user_id, ip_address, user_agent):
     user = AILUser(user_id)
@@ -748,9 +758,11 @@ def api_enable_user(admin_id, user_id, ip_address, user_agent):
     if not user.is_disabled():
         return {'status': 'error', 'reason': 'User is not disabled'}, 400
     access_logger.info(f'Enable User {user_id}', extra={'user_id': admin_id, 'ip_address': ip_address, 'user_agent': user_agent})
-    return user.enable_user(), 200
+    user.enable_user()
+    audit.log('administration', admin_id, 'user', 'enable', user_id)
+    return None, 200
 
-def api_enable_user_otp(user_id, ip_address):
+def api_enable_user_otp(user_id, ip_address, admin_id=None):
     user = AILUser(user_id)
     if not user.exists():
         return {'status': 'error', 'reason': 'User not found'}, 404
@@ -758,9 +770,10 @@ def api_enable_user_otp(user_id, ip_address):
         return {'status': 'error', 'reason': 'User OTP is already setup'}, 400
     delete_user_otp(user_id)
     enable_user_2fa(user_id)
+    audit.log('administration' if admin_id else 'authentication', admin_id or user_id, 'user', 'enable_2fa', user_id)
     return user_id, 200
 
-def api_disable_user_otp(user_id, ip_address):
+def api_disable_user_otp(user_id, ip_address, admin_id=None):
     user = AILUser(user_id)
     if not user.exists():
         return {'status': 'error', 'reason': 'User not found'}, 404
@@ -770,9 +783,10 @@ def api_disable_user_otp(user_id, ip_address):
         return {'status': 'error', 'reason': '2FA is enforced on this instance'}, 400
     disable_user_2fa(user_id)
     delete_user_otp(user_id)
+    audit.log('administration' if admin_id else 'authentication', admin_id or user_id, 'user', 'disable_2fa', user_id)
     return user_id, 200
 
-def api_reset_user_otp(admin_id, user_id, ip_address): # TODO LOGS
+def api_reset_user_otp(admin_id, user_id, ip_address, *, self_service=False):
     user = AILUser(user_id)
     if not user.exists():
         return {'status': 'error', 'reason': 'User not found'}, 404
@@ -783,6 +797,7 @@ def api_reset_user_otp(admin_id, user_id, ip_address): # TODO LOGS
         return {'status': 'error', 'reason': 'User OTP is not setup'}, 400
     delete_user_otp(user_id)
     enable_user_2fa(user_id)
+    audit.log('authentication' if self_service else 'administration', admin_id, 'user', 'reset_2fa', user_id)
     return user_id, 200
 
 def api_create_user_api_key_self(user_id, ip_address, user_agent):
@@ -790,14 +805,18 @@ def api_create_user_api_key_self(user_id, ip_address, user_agent):
     if not user.exists():
         return {'status': 'error', 'reason': 'User not found'}, 404
     access_logger.info('New api key', extra={'user_id': user_id, 'ip_address': ip_address, 'user_agent': user_agent})
-    return user.new_api_key(), 200
+    api_key = user.new_api_key()
+    audit.log('authentication', user_id, 'user', 'regenerate_api_key', user_id)
+    return api_key, 200
 
 def api_create_user_api_key(user_id, admin_id, ip_address, user_agent):
     user = AILUser(user_id)
     if not user.exists():
         return {'status': 'error', 'reason': 'User not found'}, 404
     access_logger.info(f'New api key for user {user_id}', extra={'user_id': admin_id, 'ip_address': ip_address, 'user_agent': user_agent})
-    return user.new_api_key(), 200
+    api_key = user.new_api_key()
+    audit.log('administration', admin_id, 'user', 'regenerate_api_key', user_id)
+    return api_key, 200
 
 def api_edit_user_rulezet_api_key(user_id, api_key):
     user = AILUser(user_id)
@@ -815,7 +834,8 @@ def api_edit_user_preferred_language(user_id, language):
     language = Language.normalize_bcp47_tag(language)
     if not language:
         return {'status': 'error', 'reason': 'Invalid preferred language'}, 400
-    user.set_preferred_language(language)
+    with audit.change('analyst', user_id, 'user', 'edit_preferred_language', user_id, lambda: {'preferred_language': user.get_preferred_language()}):
+        user.set_preferred_language(language)
     return {'status': 'success'}, 200
 
 def api_delete_user_rulezet_api_key(user_id):
@@ -825,19 +845,22 @@ def api_delete_user_rulezet_api_key(user_id):
     user.delete_rulezet_api_key()
     return {'status': 'success'}, 200
 
-def api_create_user(admin_id, ip_address, user_agent, user_id, password, org_uuid, role, otp, send_email=False):
+def api_create_user(admin_id, ip_address, user_agent, user_id, password, org_uuid, role, otp, send_email=False, *, request_type='web'):
     user = AILUser(user_id)
     if not ail_orgs.exists_org(org_uuid):
         return {'status': 'error', 'reason': 'Unknown Organisation'}, 400
     if not exists_role(role):
         return {'status': 'error', 'reason': 'Unknown User Role'}, 400
     if not user.exists():
-        create_user(user_id, password=password, admin_id=admin_id, org_uuid=org_uuid, role=role, otp=otp, send_email=send_email)
+        with audit.admin_change(admin_id, 'user', 'create', user_id, user.get_audit_state, request_type=request_type):
+            create_user(user_id, password=password, admin_id=admin_id, org_uuid=org_uuid, role=role, otp=otp, send_email=send_email)
         access_logger.info(f'Create user {user_id}', extra={'user_id': admin_id, 'ip_address': ip_address, 'user_agent': user_agent})
         return {'id': user_id}, 200
     # Edit
     else:
-        edit_user(admin_id, user_id, password, chg_passwd=True, org_uuid=org_uuid, edit_otp=True, otp=otp, role=role, send_email=send_email)
+        data = {'password_reset': True, 'api_key_rotated': True} if password or send_email else None
+        with audit.admin_change(admin_id, 'user', 'edit', user_id, user.get_audit_state, data=data, request_type=request_type):
+            edit_user(admin_id, user_id, password, chg_passwd=True, org_uuid=org_uuid, edit_otp=True, otp=otp, role=role, send_email=send_email)
         access_logger.info(f'Edit user {user_id}', extra={'user_id': admin_id, 'ip_address': ip_address, 'user_agent': user_agent})
         return {'id': user_id}, 200
 
@@ -847,6 +870,7 @@ def api_change_user_self_password(user_id, password):
     password_hash = hashing_password(password)
     user = AILUser(user_id)
     user.edit_password(password_hash, chg_passwd=False)
+    audit.log('authentication', user_id, 'user', 'change_password', user_id, data={'api_key_rotated': True})
     return user_id, 200
 
 def api_delete_user(user_id, admin_id, ip_address, user_agent):
@@ -854,7 +878,9 @@ def api_delete_user(user_id, admin_id, ip_address, user_agent):
     if not user.exists():
         return {'status': 'error', 'reason': 'User not found'}, 404
     access_logger.info(f'Delete user {user_id}', extra={'user_id': admin_id, 'ip_address': ip_address, 'user_agent': user_agent})
-    return user.delete(), 200
+    with audit.admin_change(admin_id, 'user', 'delete', user_id, user.get_audit_state):
+        user.delete()
+    return None, 200
 
 ########################################################################################################################
 

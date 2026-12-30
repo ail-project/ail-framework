@@ -16,6 +16,14 @@
       	        <span>Server Status</span>
       	      </a>
       	    </li>
+            {% if acl_admin %}
+                <li class="nav-item">
+                    <a class="nav-link" href="{{ url_for('settings_b.audit_logs') }}" id="nav_audit_logs">
+                        <i class="fas fa-history"></i>
+                        <span>Audit Logs</span>
+                    </a>
+                </li>
+            {% endif %}
           </ul>
           {% if acl_admin %}
               <h5 class="d-flex text-muted w-100" id="nav_sync">

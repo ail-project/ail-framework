@@ -20,6 +20,7 @@ sys.path.append(os.environ['AIL_BIN'])
 ##################################
 # Import Project packages
 ##################################
+from lib import ail_audit as audit
 from lib import ail_core
 from lib import chats_viewer
 from lib import forums_viewer
@@ -163,6 +164,8 @@ def search_passivessh_host_ssh():
 
         log(user_id, 'ssh-host', search)
         r = SSHKeys.api_get_passive_ssh_host(search)
+        if r[1] == 200:
+            audit.search(user_id, 'ssh-host', search)
         result = json.dumps(r[0], indent=2)
         return render_template("search_passivessh.html",
                                to_search_host=search, result=result)
@@ -181,6 +184,8 @@ def search_passivessh_host_history():
 
         log(user_id, 'ssh-history', search)
         r = SSHKeys.api_get_passive_ssh_host_history(search)
+        if r[1] == 200:
+            audit.search(user_id, 'ssh-history', search)
         result = json.dumps(r[0], indent=2)
         return render_template("search_passivessh.html",
                                to_search_history=search, result=result)
@@ -199,6 +204,8 @@ def search_passivessh_fingerprint():
 
         log(user_id, 'ssh-fingerprint', search)
         r = SSHKeys.api_get_passive_ssh_fingerprint_hosts(search)
+        if r[1] == 200:
+            audit.search(user_id, 'ssh-fingerprint', search)
         result = json.dumps(r[0], indent=2)
         return render_template("search_passivessh.html",
                                to_search_fingerprint=search, result=result)

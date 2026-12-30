@@ -17,6 +17,7 @@ sys.path.append(os.environ['AIL_BIN'])
 # Import Project packages
 ##################################
 from  lib.ail_core import paginate_iterator
+from lib import ail_audit as audit
 from lib.objects import GTrackers
 from lib import search_engine
 
@@ -68,6 +69,7 @@ def objects_gtracker_search():
     gtrackers = GTrackers.GTrackers()
     search_engine.log(user_id, 'gtracker', to_search)
     search_result = gtrackers.search_by_content(to_search, r_pos=True, case_sensitive=False, regex=False)
+    audit.search(user_id, 'gtracker', to_search, count=len(search_result or {}), page=page)
 
     if search_result:
         ids = sorted(search_result.keys())

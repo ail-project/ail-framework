@@ -58,16 +58,10 @@ def pdf_pdfa(pdf_id):
 def pdf_translate():
     obj_id = request.form.get('id')
     target = request.form.get('target')
-    r = PDFs.api_create_translation_task(obj_id, target, force=True)
+    r = PDFs.api_create_translation_task(obj_id, target, force=True, user_id=current_user.get_user_id())
     if r[1] != 200:
         return create_json_response(r[0], r[1])
-    else:
-        if request.referrer:
-            return redirect(request.referrer)
-        else:
-            return create_json_response({'error': 'No Referrer'}, 400)
-    # return redirect(url_for('objects_pdf.pdf_view', id=obj_id, task_uuid=r[0]))
-    # return send_file(io.BytesIO(r[0]), as_attachment=True, download_name=f'{obj_id}.pdf')
+    return redirect(request.referrer or url_for('.pdf_view', id=obj_id))
 
 @objects_pdf.route("/pdf/translated", methods=['GET'])
 @login_required
@@ -84,13 +78,10 @@ def pdf_translated():
 @login_read_only
 def pdf_translate_task_delete():
     task_uuid = request.args.get('uuid')
-    r = Language.api_delete_translation_task(task_uuid)
+    r = Language.api_delete_translation_task(task_uuid, user_id=current_user.get_user_id())
     if r[1] != 200:
         return create_json_response(r[0], r[1])
-    if request.referrer:
-        return redirect(request.referrer)
-    else:
-        return create_json_response({'error': 'No Referrer'}, 400)
+    return redirect(request.referrer or url_for('.objects_pdfs'))
 
 @objects_pdf.route("/pdf/translated/progress", methods=['GET'])
 @login_required
@@ -110,7 +101,7 @@ def pdf_view():
         return create_json_response(r[0], r[1])
     meta = r[0]
     preferred_language = ail_users.AILUser(current_user.get_user_id()).get_preferred_language()
-    return render_template("ShowPDF.html",
+    return render_template("ShowPDF.html", audit_target=('object', f"pdf::{meta['id']}"),
                            ail_tags=Tag.get_modal_add_tags(meta['id'], object_type='item'),
                            translation_languages=Language.get_translation_languages(),
                            translation_target=preferred_language,
@@ -122,7 +113,7 @@ def pdf_view():
 @login_admin
 def pdf_extract_markdown():
     obj_id = request.form.get('id')
-    r = PDFs.api_extract_markdown(obj_id)
+    r = PDFs.api_extract_markdown(obj_id, user_id=current_user.get_user_id())
     if r[1] != 200:
         return create_json_response(r[0], r[1])
     return redirect(url_for('objects_pdf.pdf_view', id=obj_id))

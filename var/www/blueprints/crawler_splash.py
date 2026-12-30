@@ -30,6 +30,7 @@ sys.path.append(os.environ['AIL_BIN'])
 ##################################
 # Import Project packages
 ##################################
+from lib import ail_audit as audit
 from lib.ail_core import generate_uuid
 from lib import crawlers
 from lib import Language
@@ -219,6 +220,7 @@ def crawler_dashboard_json():
 @login_admin
 def crawlers_dashboard_captures_delete():
     crawlers.delete_captures()
+    audit.log('administration', current_user.get_user_id(), 'crawler_captures', 'delete_all')
     return redirect(url_for('crawler_splash.crawlers_dashboard'))
 
 
@@ -235,6 +237,8 @@ def manual():
 @login_user_no_api
 def import_lookyloo_archive():
     success, message = _import_lookyloo_archive_from_upload(request.files.get('lookyloo_archive'), logger=current_app.logger)
+    if success:
+        audit.log('analyst', current_user.get_user_id(), 'submission', 'create', data={'type': 'lookyloo_archive'})
     return redirect(url_for('crawler_splash.manual', import_status='success' if success else 'error', import_message=message))
 
 
@@ -273,6 +277,7 @@ def interactive_capture_start():
     result, status = crawlers.api_start_interactive_capture(data, user_org, user_id, current_user.get_role())
     if status != 200:
         return _manual_capture_error(result, status, form, mode='interactive')
+    audit.log('analyst', user_id, 'interactive_capture', 'start', result['uuid'])
     return redirect(url_for('crawler_splash.interactive_capture_show', uuid=result['uuid']))
 
 @crawler_splash.route("/crawlers/interactive/<uuid>", methods=['GET'])
@@ -301,6 +306,7 @@ def interactive_capture_finish(uuid):
     res = crawlers.api_finish_interactive_session(uuid, user_id)
     if res[1] != 200:
         return create_json_response(res[0], res[1])
+    audit.log('analyst', user_id, 'interactive_capture', 'finish', uuid)
     return redirect(url_for('crawler_splash.interactive_capture_show', uuid=uuid))
 
 @crawler_splash.route("/crawlers/interactive/<uuid>/cancel", methods=['POST'])
@@ -311,6 +317,7 @@ def interactive_capture_cancel(uuid):
     res = crawlers.api_cancel_interactive_session(uuid, user_id=user_id, is_admin=current_user.get_role() == 'admin')
     if res[1] != 200:
         return create_json_response(res[0], res[1])
+    audit.log('analyst', user_id, 'interactive_capture', 'cancel', uuid)
     return redirect(url_for('crawler_splash.interactive_capture_show', uuid=uuid))
 
 @crawler_splash.route("/crawlers/interactive/admin", methods=['GET'])
@@ -327,6 +334,7 @@ def interactive_capture_admin_close(uuid):
     res = crawlers.api_cancel_interactive_session(uuid, is_admin=True)
     if res[1] != 200:
         return create_json_response(res[0], res[1])
+    audit.log('administration', current_user.get_user_id(), 'interactive_capture', 'close', uuid)
     return redirect(url_for('crawler_splash.interactive_capture_admin'))
 
 @crawler_splash.route("/crawlers/send_to_spider", methods=['POST'])
@@ -440,6 +448,7 @@ def schedule_delete():
     res = crawlers.api_delete_schedule({'uuid': schedule_uuid})
     if res[1] != 200:
         return create_json_response(res[0], res[1])
+    audit.log('administration', current_user.get_user_id(), 'crawler_schedule', 'delete', schedule_uuid)
     return redirect(url_for('crawler_splash.scheduler_dashboard'))
 
 @crawler_splash.route("/crawlers/blacklist", methods=['GET'])
@@ -455,6 +464,7 @@ def crawler_blacklist():
             else:
                 error_code = 1
         else:
+            audit.log('administration', current_user.get_user_id(), 'crawler_blacklist', 'add', domain.lower())
             error_code = 0
             domain = None
     else:
@@ -473,6 +483,7 @@ def crawler_blacklist_delete():
     res = crawlers.api_unblacklist_domain({'domain': domain})
     if res[1] != 200:
         return create_json_response(res[0], res[1])
+    audit.log('administration', current_user.get_user_id(), 'crawler_blacklist', 'delete', domain.lower())
     return redirect(url_for('crawler_splash.crawler_blacklist'))
 
 
@@ -640,7 +651,7 @@ def showDomain():
             items.sort(key=lambda item: (item['crawler'].get('url') or item['id']).casefold())
 
     can_annotate = current_user.is_in_role('user_no_api')
-    return render_template("showDomain.html",
+    return render_template("showDomain.html", audit_target=('object', domain.get_global_id()),
                            dict_domain=dict_domain, can_annotate=can_annotate, direct_correlations=direct_correlations,
                            capture_view='cards' if request.args.get('view') == 'cards' else None,
                            ollama_enabled=images_engine.is_ollama_enabled(),
@@ -685,7 +696,9 @@ def crawlers_domain_download():
     zip_file = dom.get_download_zip(epoch=epoch)
     if not zip_file:
         abort(404)
-    return send_file(zip_file, download_name=f'{dom.get_id()}.zip', as_attachment=True)
+    response = send_file(zip_file, download_name=f'{dom.get_id()}.zip', as_attachment=True)
+    audit.log('analyst', current_user.get_user_id(), 'object', 'export', dom.get_global_id(), data={'format': 'zip'})
+    return response
 
 
 @crawler_splash.route('/domains/explorer/domain_type_post', methods=['POST'])
@@ -734,6 +747,9 @@ def _render_domain_explorer(domain_type):
         if not (len(date_from) == 8 and len(date_to) == 8 and Date.validate_str_date(date_from) and Date.validate_str_date(date_to) and date_from <= date_to):
             abort(400, description='Choose a valid start and end date, with the start before or equal to the end.')
     dict_data = Domains.get_domains_up_by_filers([domain_type], page=request.args.get('page', 1, type=int), date_from=date_from, date_to=date_to, nb_obj=request.args.get('size', 25, type=int), query=request.args.get('q', ''), sort=request.args.get('sort', 'asc'))
+    if dict_data['query']:
+        audit.search(current_user.get_user_id(), 'domain_explorer', dict_data['query'], count=dict_data['nb_all_elem'],
+                     page=dict_data['page'], filters={'network': domain_type, 'from': date_from, 'to': date_to})
     return render_template('domain_explorer.html', dict_data=dict_data, domain_type=domain_type, endpoint=f'crawler_splash.domains_explorer_{domain_type}')
 
 
@@ -782,6 +798,7 @@ def domains_search_languages_get():
     domains_types = Domains.sanitize_domains_types(dict.fromkeys(domains_types))
     languages = [language.strip() for value in request.args.getlist('languages') for language in value.split(',') if language.strip()]
     l_dict_domains = Domains.api_get_domains_by_languages(domains_types, Language.get_iso_from_languages(languages), meta=True, page=page)
+    audit.search(current_user.get_user_id(), 'domain_languages', languages, count=l_dict_domains['nb_all_elem'], page=page, filters={'networks': domains_types})
     language_names = Language.get_all_languages()
     language_choices = sorted({language_names.get(code, code) for code in Domains.get_all_domains_languages()})
     return render_template('domains/domains_filter_languages.html', l_dict_domains=l_dict_domains, current_languages=languages, domains_types=domains_types, language_choices=language_choices)
@@ -806,10 +823,12 @@ def domains_search_name():
 
     dom = Domains.Domain(name)
     if dom.exists():
+        audit.search(user_id, 'domain_name', name, count=1, page=page)
         return redirect(url_for('crawler_splash.showDomain', domain=dom.get_id()))
 
     search_engine.log(user_id, 'domain_name', name)
     l_dict_domains = Domains.api_search_domains_by_name(name, domains_types, meta=True, page=page)
+    audit.search(user_id, 'domain_name', name, count=l_dict_domains['nb_all_elem'], page=page, filters={'networks': domains_types})
     return render_template('domains/domains_result_list.html', l_dict_domains=l_dict_domains, send_to_crawler=crawlers.is_valid_onion_domain(name), domains_types=domains_types)
 
 def _render_domains_date(date_from, date_to):
@@ -834,6 +853,9 @@ def _render_domains_date(date_from, date_to):
         direction = 'asc' if sort == 'domain' else 'desc'
 
     pagination = Domains.get_domains_date_page(start.replace('-', ''), end.replace('-', ''), domain_types, up=up, down=down, query=query, sort=sort, descending=direction == 'desc', page=request.args.get('page', 1, type=int), page_size=request.args.get('size', 25, type=int))
+    if query:
+        audit.search(current_user.get_user_id(), 'domain_date', query, count=pagination['total'], page=pagination['page'],
+                     filters={'network': network, 'from': start, 'to': end, 'up': up, 'down': down})
     filters = dict(type=network, date_from=start, date_to=end, up='True' if up else '', down='True' if down else '', q=query, sort=sort, direction=direction, size=pagination['page_size'])
     return render_template('domains_daterange.html', pagination=pagination, filters=filters)
 
@@ -878,6 +900,7 @@ def domains_explorer_vanity_clusters():
     page_size = request.args.get('size', 25, type=int)
     page_size = page_size if page_size in {10, 25, 50, 100} else 25
     vanity_clusters = Domains.get_vanity_clusters(nb_min=nb_min)
+    audit.search(current_user.get_user_id(), 'vanity_clusters', query, filters={'minimum': nb_min})
     return render_template('explorer_vanity_clusters.html', vanity_clusters=vanity_clusters, query=query, minimum=nb_min, sort=sort, direction=direction, page_size=page_size, page=max(1, request.args.get('page', 1, type=int)))
 
 @crawler_splash.route('/domains/explorer/vanity/explore', methods=['GET'])
@@ -890,6 +913,8 @@ def domains_explorer_vanity_explore():
     nb_min = max(0, request.args.get('min', 2, type=int))
     query = request.args.get('q', '').strip().lower()[:255]
     pagination = Domains.get_vanity_explorer_page(vanity, nb_min=nb_min, query=query, page=request.args.get('page', 1, type=int), page_size=request.args.get('size', 25, type=int))
+    audit.search(current_user.get_user_id(), 'vanity_domains', query, count=pagination['total'], page=pagination['page'],
+                 filters={'prefix': vanity, 'minimum': nb_min})
     return render_template('explorer_vanity_domains.html', pagination=pagination, vanity=vanity, query=query, minimum=nb_min)
 
 ##--  --##
@@ -979,6 +1004,7 @@ def crawler_cookiejar_add_post():
         if res[1] != 200:
             return create_json_response(res[0], res[1])
 
+    audit.log('analyst', user_id, 'cookiejar', 'create', cookiejar_uuid)
     if request.accept_mimetypes.best == 'application/json':
         return jsonify({'url': url_for('crawler_splash.crawler_cookiejar_show', uuid=cookiejar_uuid)})
     return redirect(url_for('crawler_splash.crawler_cookiejar_show', uuid=cookiejar_uuid))
@@ -1040,6 +1066,7 @@ def crawler_cookiejar_cookie_delete():
         return create_json_response(res[0], res[1])
     else:
         cookiejar_uuid = res[0]['cookiejar_uuid']
+    audit.log('analyst', user_id, 'cookiejar', 'delete_cookie', cookiejar_uuid)
     return redirect(url_for('crawler_splash.crawler_cookiejar_show', uuid=cookiejar_uuid))
 
 @crawler_splash.route('/crawler/cookiejar/local_storage/delete', methods=['GET'])
@@ -1054,6 +1081,7 @@ def crawler_cookiejar_local_storage_delete():
     res = crawlers.api_delete_cookiejar_local_storage(user_org, user_id, user_role, cookiejar_uuid)
     if res[1] != 200:
         return create_json_response(res[0], res[1])
+    audit.log('analyst', user_id, 'cookiejar', 'delete_local_storage', cookiejar_uuid)
     return redirect(url_for('crawler_splash.crawler_cookiejar_show', uuid=cookiejar_uuid))
 
 
@@ -1071,6 +1099,7 @@ def crawler_cookiejar_json_export():
         return create_json_response(res[0], res[1])
     response = Response(json.dumps(res[0], indent=2, sort_keys=True), mimetype='application/json')
     response.headers['Content-Disposition'] = f'attachment; filename=cookiejar-{cookiejar_uuid}.json'
+    audit.log('administration', user_id, 'cookiejar', 'export', cookiejar_uuid)
     return response
 
 
@@ -1112,6 +1141,7 @@ def crawler_cookiejar_json_import():
         res = crawlers.api_create_cookiejar_from_json(user_org, user_id, data)
     if res[1] != 200:
         return create_json_response(res[0], res[1])
+    audit.log('administration', user_id, 'cookiejar', 'import', res[0]['cookiejar_uuid'])
     return redirect(url_for('crawler_splash.crawler_cookiejar_show', uuid=res[0]['cookiejar_uuid']))
 
 
@@ -1127,6 +1157,7 @@ def crawler_cookiejar_delete():
     res = crawlers.api_delete_cookiejar(user_org, user_id, user_role, cookiejar_uuid)
     if res[1] != 200:
         return create_json_response(res[0], res[1])
+    audit.log('analyst', user_id, 'cookiejar', 'delete', cookiejar_uuid)
     return redirect(url_for('crawler_splash.crawler_cookiejar_all'))
 
 
@@ -1141,6 +1172,8 @@ def crawler_cookiejar_edit():
     description = request.args.get('description')
 
     res = crawlers.api_edit_cookiejar_description(user_org, user_id, user_role, cookiejar_uuid, description)
+    if res[1] == 200:
+        audit.log('analyst', user_id, 'cookiejar', 'edit', cookiejar_uuid)
     return create_json_response(res[0], res[1])
 
 
@@ -1187,6 +1220,7 @@ def crawler_cookiejar_cookie_edit_post():
         return create_json_response(res[0], res[1])
     cookie = crawlers.Cookie(cookie_uuid)
     cookiejar_uuid = cookie.get_cookiejar()
+    audit.log('analyst', user_id, 'cookiejar', 'edit_cookie', cookiejar_uuid)
     return redirect(url_for('crawler_splash.crawler_cookiejar_show', uuid=cookiejar_uuid))
 
 
@@ -1233,6 +1267,7 @@ def crawler_cookiejar_cookie_manual_add_post():
     if res[1] != 200:
         return create_json_response(res[0], res[1])
 
+    audit.log('analyst', user_id, 'cookiejar', 'add_cookie', cookiejar_uuid)
     return redirect(url_for('crawler_splash.crawler_cookiejar_show', uuid=cookiejar_uuid))
 
 
@@ -1250,10 +1285,11 @@ def crawler_cookiejar_cookie_json_add_post():
         json_cookies = file.read().decode()
         if json_cookies:
             res = crawlers.api_import_cookies_from_json(user_org, user_id, user_role, cookiejar_uuid, json_cookies)
-            if res[1] != 200:
+            if res:
                 return create_json_response(res[0], res[1])
 
-            return redirect(url_for('crawler_splash.crawler_cookiejar_show', cookiejar_uuid=cookiejar_uuid))
+            audit.log('analyst', user_id, 'cookiejar', 'import', cookiejar_uuid)
+            return redirect(url_for('crawler_splash.crawler_cookiejar_show', uuid=cookiejar_uuid))
 
     return redirect(url_for('crawler_splash.crawler_cookiejar_cookie_add', uuid=cookiejar_uuid))
 
@@ -1316,6 +1352,7 @@ def crawler_lacus_settings_crawler_manager():
         if res[1] != 200:
             return Response(json.dumps(res[0], indent=2, sort_keys=True), mimetype='application/json'), res[1]
         else:
+            audit.log('administration', current_user.get_user_id(), 'lacus', 'edit')
             return redirect(url_for('crawler_splash.crawler_settings'))
     else:
         lacus_url = crawlers.get_lacus_url()
@@ -1333,13 +1370,16 @@ def crawler_settings_crawlers_to_launch():
         res = crawlers.api_set_crawler_max_captures({'nb': nb_captures})
         if res[1] != 200:
             return create_json_response(res[0], res[1])
+        audit.log('administration', current_user.get_user_id(), 'crawler_limit', 'edit', 'captures', new={'limit': res[0]})
         res = crawlers.api_set_forum_crawler_max_accounts({'nb': nb_forum_accounts})
         if res[1] != 200:
             return create_json_response(res[0], res[1])
+        audit.log('administration', current_user.get_user_id(), 'crawler_limit', 'edit', 'forum_accounts', new={'limit': res[0]})
         res = crawlers.api_set_max_interactive_crawler({'nb': nb_interactive_crawlers})
         if res[1] != 200:
             return create_json_response(res[0], res[1])
         else:
+            audit.log('administration', current_user.get_user_id(), 'crawler_limit', 'edit', 'interactive_crawlers', new={'limit': res[0]})
             return redirect(url_for('crawler_splash.crawler_settings'))
     else:
         nb_captures = crawlers.get_crawler_max_captures()
@@ -1368,6 +1408,7 @@ def crawler_filter_unsafe_onion():
     else:
         filter_unsafe_onion = False
     crawlers.change_onion_filter_state(filter_unsafe_onion)
+    audit.log('administration', current_user.get_user_id(), 'crawler_filter', 'enable' if filter_unsafe_onion else 'disable', 'unsafe_onion')
     return redirect(url_for('crawler_splash.crawler_settings'))
 
 @crawler_splash.route('/crawler/settings/crawler/filter_unknown_onion', methods=['GET'])
@@ -1380,6 +1421,7 @@ def crawler_filter_unknown_onion():
     else:
         filter_unknown_onion = False
     crawlers.change_onion_filter_unknown_state(filter_unknown_onion)
+    audit.log('administration', current_user.get_user_id(), 'crawler_filter', 'enable' if filter_unknown_onion else 'disable', 'unknown_onion')
     return redirect(url_for('crawler_splash.crawler_settings'))
 
 @crawler_splash.route('/crawler/settings/crawler/filter_local_ips', methods=['GET'])
@@ -1392,6 +1434,7 @@ def crawler_filter_local_ips():
     else:
         filter_local_ips = False
     crawlers.change_crawler_filter_local_ips_state(filter_local_ips)
+    audit.log('administration', current_user.get_user_id(), 'crawler_filter', 'enable' if filter_local_ips else 'disable', 'local_ips')
     return redirect(url_for('crawler_splash.crawler_settings'))
 
 

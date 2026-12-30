@@ -14,6 +14,7 @@ from Role_Manager import form_csrf_token, login_read_only, no_cache, validate_fo
 ##################################
 from blueprints.dashboard import ITEM_ICON, OBJECT_DIRECTORY_GROUPS
 from lib import Investigations, Tag, submissions
+from lib import ail_audit as audit
 from lib.objects import ail_objects
 from lib.objects.Datasets import INVENTORY_TYPES
 from packages import Date
@@ -197,7 +198,8 @@ def dataset(dataset_id):
     if history:
         page = position['page']
         rows = obj.get_submissions(page, 25)
-        return render_template('objects/dataset/submissions.html', meta=meta, rows=rows, page=page, more=meta['stats']['submissions'] > page * 25)
+        return render_template('objects/dataset/submissions.html', audit_target=('object', obj.get_global_id()),
+                               meta=meta, rows=rows, page=page, more=meta['stats']['submissions'] > page * 25)
     activity = submissions.dataset_activity([obj.id])
     previous_url = next_url = None
     try:
@@ -238,7 +240,11 @@ def dataset(dataset_id):
     can_edit = obj.can_edit(user_id)
     meta['investigations'] = Investigations.get_obj_investigations_meta(obj.id, obj.type, current_user.get_org())
     modal_add_tags = Tag.get_modal_add_tags(obj.id, 'dataset') if can_edit else None
-    return render_template('objects/dataset/inventory.html', meta=meta, activity=activity, rows=rows, total=total, previous_url=previous_url, next_url=next_url,
+    if filters.get('q') and not position:
+        audit.search(current_user.get_user_id(), 'dataset', filters['q'], count=total, object_gid=obj.get_global_id(),
+                     filters={key: value for key, value in filters.items() if key != 'q'})
+    return render_template('objects/dataset/inventory.html', audit_target=('object', obj.get_global_id()),
+                           meta=meta, activity=activity, rows=rows, total=total, previous_url=previous_url, next_url=next_url,
                            breadcrumbs=breadcrumbs, filters=filters, types=INVENTORY_TYPES, position={**filters, **position}, modal_add_tags=modal_add_tags,
                            entry=entry, submission=submission, can_add=obj.can_add(user_id), can_edit=can_edit, can_remove=obj.can_remove(user_id))
 
@@ -259,13 +265,14 @@ def edit_dataset(dataset_id):
     error = None
     if request.method == 'POST':
         try:
-            obj.edit(request.form['name'], request.form['description'].strip())
+            with audit.change('analyst', current_user.get_user_id(), 'object', 'edit', obj.get_global_id(), obj.get_audit_state):
+                obj.edit(request.form['name'], request.form['description'].strip())
         except ValueError as err:
             error = str(err)
         else:
             flash('Dataset updated.', 'dataset-success')
             return redirect(url_for('.dataset', dataset_id=obj.id), code=303)
-    return render_template('objects/dataset/edit.html', meta=obj.get_meta(), csrf=form_csrf_token('dataset'), error=error,
+    return render_template('objects/dataset/edit.html', audit_target=('object', obj.get_global_id()), meta=obj.get_meta(), csrf=form_csrf_token('dataset'), error=error,
                            can_delete=obj.can_delete(current_user.get_user_id())), 400 if error else 200
 
 
@@ -295,12 +302,14 @@ def remove_dataset_entry(dataset_id, entry_id):
             abort(400)
         if not obj.remove_entry(entry.uuid):
             abort(404)
+        audit.log('analyst', current_user.get_user_id(), 'object', 'remove_entry', obj.get_global_id(), data={'entry_uuid': entry.uuid})
         flash('Entry removed.', 'dataset-success')
         if parent and not obj.get_entry(parent):
             # The last child of a removed ancestor also clears its placeholder.
             back = url_for('.dataset', dataset_id=obj.id, submission=submission)
         return redirect(back, code=303)
-    return render_template('objects/dataset/confirm.html', meta=obj.get_meta(), entry=entry, cancel=back, csrf=form_csrf_token('dataset'))
+    return render_template('objects/dataset/confirm.html', audit_target=('object', obj.get_global_id()),
+                           meta=obj.get_meta(), entry=entry, cancel=back, csrf=form_csrf_token('dataset'))
 
 
 @objects_browse.route('/objects/datasets/<uuid:dataset_id>/delete', methods=['GET', 'POST'])
@@ -314,11 +323,13 @@ def delete_dataset(dataset_id):
             abort(400)
         if not obj.delete():
             abort(404)
+        audit.log('administration', current_user.get_user_id(), 'object', 'delete', obj.get_global_id())
         flash('Dataset deleted.', 'dataset-success')
         return redirect(url_for('.datasets'), code=303)
     deleting = obj.is_deleting()
     cancel = url_for('.datasets') if deleting else url_for('.edit_dataset', dataset_id=obj.id)
-    return render_template('objects/dataset/confirm.html', meta=obj.get_meta(options={'stats'}), entry=None, deleting=deleting,
+    return render_template('objects/dataset/confirm.html', audit_target=('object', obj.get_global_id()),
+                           meta=obj.get_meta(options={'stats'}), entry=None, deleting=deleting,
                            cancel=cancel, csrf=form_csrf_token('dataset'))
 
 
@@ -390,4 +401,5 @@ def cookie_lookup():
     obj = _collection('cookie-name').obj_class(sha256(name.encode()).hexdigest())
     if not obj.exists():
         return jsonify(error='No cookie name matched exactly.'), 404
+    audit.search(current_user.get_user_id(), 'cookie-name', name, count=1)
     return jsonify(url=obj.get_link(flask_context=True))

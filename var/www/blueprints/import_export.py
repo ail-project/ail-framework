@@ -26,6 +26,7 @@ from exporter import MISPExporter
 from exporter import TheHiveExporter
 from lib.exceptions import MISPConnectionError
 from lib.objects import ail_objects
+from lib import ail_audit as audit
 from lib import ail_core
 from lib import ail_config
 from lib import Tag
@@ -211,6 +212,7 @@ def objects_misp_export_post():
                     return create_json_response({'error': error.user_message}, 400)
 
                 MISPExporter.delete_user_misp_objects_to_export(user_id)
+                audit.log('analyst', user_id, 'misp_export', 'export', data={'format': 'misp', 'count': len(objects)})
 
                 return _render_misp_objects_export(user_id, misp_url=event['url'])
         else:
@@ -224,7 +226,9 @@ def objects_misp_export_post():
         event = f'{{"Event": {event}}}'
 
         MISPExporter.delete_user_misp_objects_to_export(user_id)
-        return send_file(io.BytesIO(event.encode()), as_attachment=True, download_name=f'ail_export_{event_uuid}.json')
+        response = send_file(io.BytesIO(event.encode()), as_attachment=True, download_name=f'ail_export_{event_uuid}.json')
+        audit.log('analyst', user_id, 'misp_export', 'export', data={'format': 'json', 'count': len(objects)})
+        return response
 
 
 @import_export.route("/misp/objects/export/add", methods=['GET'])
@@ -273,7 +277,7 @@ def export_investigation():
     investigation = Investigation(investigation_uuid)
 
     if not investigation.exists():
-        create_json_response({'status': 'error', 'reason': 'Investigation Not Found'}, 404)
+        return create_json_response({'status': 'error', 'reason': 'Investigation Not Found'}, 404)
     res = api_check_investigation_acl(investigation, user_org, user_id, user_role, 'view')
     if res:
         return create_json_response(res[0], res[1])
@@ -284,7 +288,9 @@ def export_investigation():
         event = misp_exporter_investigation.export(investigation)
         event_uuid = event[9:45]
         event = f'{{"Event": {event}}}'
-        return send_file(io.BytesIO(event.encode()), as_attachment=True, download_name=f'ail_export_{event_uuid}.json')
+        response = send_file(io.BytesIO(event.encode()), as_attachment=True, download_name=f'ail_export_{event_uuid}.json')
+        audit.log('analyst', user_id, 'investigation', 'export', investigation_uuid, data={'format': 'json'})
+        return response
     # MISP Export
     else:
         misp_uuid = request.form.get('user_misp')
@@ -310,6 +316,7 @@ def export_investigation():
                 except MISPConnectionError as error:
                     return create_json_response({'error': error.user_message}, 400)
                 event_url = event['url']
+                audit.log('analyst', user_id, 'investigation', 'export', investigation_uuid, data={'format': 'misp'})
                 return redirect(url_for('investigations_b.show_investigation', uuid=investigation_uuid, misp_url=event_url))
         else:
             return create_json_response({'error': 'Missing misp instance uuid'}, 400)
@@ -332,6 +339,7 @@ def create_thehive_case():
     case_id = thehive_exporter_item.export(item.get_id(), description=description, title=title,
                                            threat_level=threat_level, tlp=tlp)
     if case_id:
+        audit.log('analyst', current_user.get_user_id(), 'object', 'export', item.get_global_id(), data={'format': 'thehive'})
         return redirect(thehive_exporter_item.get_case_url(case_id))
     else:
         return 'error'

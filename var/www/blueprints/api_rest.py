@@ -10,13 +10,17 @@ import sys
 import json
 
 from functools import wraps
-from flask import request, Blueprint, Response
+from flask import g, request, Blueprint, Response
+from redis.exceptions import RedisError
+
+from Role_Manager import no_cache
 
 sys.path.append(os.environ['AIL_BIN'])
 ##################################
 # Import Project packages
 ##################################
 from lib import ail_api
+from lib import ail_audit as audit
 from lib import ail_core
 from lib import ail_updates
 from lib import ail_users
@@ -63,6 +67,7 @@ def token_required(user_role):
             # Check AUTH Header
             token = get_auth_from_header()
             if not token:
+                audit.log('authentication', None, 'user', 'login_failed', data={'reason': 'missing_token'}, request_type='api')
                 return create_json_response({'status': 'error', 'reason': 'Authentication needed'}, 401)
 
             # Check Role
@@ -70,12 +75,14 @@ def token_required(user_role):
                 return create_json_response({'status': 'error', 'reason': 'Invalid Role'}, 401)
 
             ip_source = request.access_route[0]
-            data, status_code = ail_api.authenticate_user(token, ip_address=ip_source)
+            data, status_code = ail_api.authenticate_user(token, ip_address=ip_source, return_user_id=True)
             if status_code != 200:
                 return create_json_response(data, status_code)
             elif data:
+                g.api_user_id = data
                 # check user role
                 if not ail_api.is_user_in_role(user_role, token):
+                    audit.log('authentication', g.api_user_id, 'endpoint', 'access_denied', request.endpoint, data={'required_role': user_role}, request_type='api')
                     return create_json_response({'status': 'error', 'reason': 'Access Forbidden'}, 403)
                 else:
                     # User Authenticated + In Role
@@ -123,10 +130,50 @@ def v1_pyail_version():
     return create_json_response({'version': ail_version}, 200)
 
 
+# ============ AUDIT ============
+
+def _audit_response(reader, *args, allowed=()):
+    if any(key not in allowed or len(values) != 1 for key, values in request.args.lists()):
+        return create_json_response({'status': 'error', 'reason': 'Unknown or repeated audit parameter'}, 400)
+    try:
+        data, status = reader(*args, **request.args.to_dict())
+    except RedisError:
+        return create_json_response({'status': 'error', 'reason': 'Audit storage unavailable'}, 503)
+    except (KeyError, TypeError, ValueError, RecursionError):
+        # Never include the stored payload or exception text in an error response.
+        return create_json_response({'status': 'error', 'reason': 'Invalid stored audit event'}, 500)
+    return create_json_response(data, status)
+
+
+@api_rest.route("api/v1/audit/events", methods=['GET'])
+@no_cache
+@token_required('admin')
+def v1_audit_events():
+    return _audit_response(audit.api_get_events, g.api_user_id, allowed=('after', 'limit'))
+
+
+@api_rest.route("api/v1/audit/event/<event_id>", methods=['GET'])
+@no_cache
+@token_required('admin')
+def v1_audit_event(event_id):
+    return _audit_response(audit.api_get_event, g.api_user_id, event_id)
+
+
+@api_rest.route("api/v1/audit/stats", methods=['GET'])
+@no_cache
+@token_required('admin')
+def v1_audit_stats():
+    return _audit_response(audit.api_get_stats)
+
+
+# ============ IMAGE SIMILARITY ============
+
 @api_rest.route("api/v1/image/similarity/phash/search", methods=['POST'])
 @token_required('user')
 def v1_image_similarity_phash_search():
     response, status = image_similarity.api_search_phash(request.get_json(silent=True))
+    if status == 200:
+        audit.search(g.api_user_id, 'image_phash', response['phash'], count=len(response['images']), request_type='api')
     return create_json_response(response, status)
 
 
@@ -140,7 +187,7 @@ def add_crawler_task():
     data = request.get_json()
     user_token = get_auth_from_header()
     user_org, user_id, user_role = ail_api.get_basic_user_meta(user_token)
-    res = crawlers.api_add_crawler_task(data, user_org, user_id=user_id, user_role=user_role)
+    res = crawlers.api_add_crawler_task(data, user_org, user_id=user_id, user_role=user_role, request_type='api')
     if res:
         return create_json_response(res[0], res[1])
 
@@ -190,6 +237,8 @@ def lacus_cookiejar_import():
     user_org, user_id, user_role = ail_api.get_basic_user_meta(user_token)
 
     res = crawlers.api_import_lacus_cookiejar(user_org, user_id, user_role, data)
+    if res[1] == 200:
+        audit.log('analyst', user_id, 'cookiejar', 'import', res[0]['cookiejar_uuid'], request_type='api')
     return Response(json.dumps(res[0]), mimetype='application/json'), res[1]
 
 
@@ -200,6 +249,8 @@ def forum_crawler_account_login():
     user_token = get_auth_from_header()
     user_org, user_id, _ = ail_api.get_basic_user_meta(user_token)
     res = forums_viewer.api_set_forum_account_local_storage(user_org, user_id, data)
+    if res[1] == 200:
+        audit.log('administration', user_id, 'forum_account', 'set_browser_state', res[0]['account_id'], data={'forum_id': res[0]['forum_id']}, request_type='api')
     return create_json_response(res[0], res[1])
 
 
@@ -227,6 +278,8 @@ def get_crawler_scheduler():
 def delete_crawler_schedule(schedule_uuid):
     data = {'uuid': schedule_uuid}
     res = crawlers.api_delete_schedule(data)
+    if res[1] == 200:
+        audit.log('administration', g.api_user_id, 'crawler_schedule', 'delete', schedule_uuid, request_type='api')
     return create_json_response(res[0], res[1])
 
 
@@ -243,6 +296,8 @@ def get_crawler_blacklist():
 def add_crawler_blacklist():
     data = request.get_json()
     res = crawlers.api_blacklist_domain(data)
+    if res[1] == 200:
+        audit.log('administration', g.api_user_id, 'crawler_blacklist', 'add', str(data['domain']).lower(), request_type='api')
     return create_json_response(res[0], res[1])
 
 @api_rest.route("api/v1/crawler/blacklist/delete/<path:domain>", methods=['DELETE'])
@@ -250,6 +305,8 @@ def add_crawler_blacklist():
 def delete_crawler_blacklist(domain):
     data = {'domain': domain}
     res = crawlers.api_unblacklist_domain(data)
+    if res[1] == 200:
+        audit.log('administration', g.api_user_id, 'crawler_blacklist', 'delete', domain.lower(), request_type='api')
     return create_json_response(res[0], res[1])
 
 
@@ -428,8 +485,7 @@ def v1_investigation(investigation_uuid):
 @token_required('admin')
 def v1_user_create():
     data_json = request.get_json()
-    user_token = get_auth_from_header()
-    admin_org, admin_id, admin_role = ail_api.get_basic_user_meta(user_token)
+    admin_id = g.api_user_id
     email = data_json.get('id')
     email = email.lower()
     if email and len(email) < 300 and ail_users.check_email(email):
@@ -447,7 +503,7 @@ def v1_user_create():
         ip_address = request.headers.get('X-Forwarded-For', request.remote_addr)
         user_agent = request.user_agent.string
 
-        r = ail_users.api_create_user(admin_id, ip_address, user_agent, email, password, org_uuid, role, otp, send_email=send_email)
+        r = ail_users.api_create_user(admin_id, ip_address, user_agent, email, password, org_uuid, role, otp, send_email=send_email, request_type='api')
         return create_json_response(r[0], r[1])
     else:
         return create_json_response({'status': 'error', 'reason': 'Invalid user_id'}, 400)
