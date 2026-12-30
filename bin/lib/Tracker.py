@@ -2145,19 +2145,20 @@ class RetroHunt:
         return self._get_field('state')
 
     def _set_state(self, new_state, *, from_states):
+        """Return the committed (old, new) states, or None for a rejected transition."""
         key = f'retro_hunt:{self.uuid}'
 
         def transition(pipe):
             # A worker may be starting or finishing while the user requests a pause.
             current = pipe.hget(key, 'state')
             if current not in from_states:
-                return False
+                return None
             pipe.multi()
             if current:
                 pipe.srem(f'retro_hunts:{current}', self.uuid)
             pipe.sadd(f'retro_hunts:{new_state}', self.uuid)
             pipe.hset(key, 'state', new_state)
-            return True
+            return current, new_state
 
         return r_tracker.transaction(transition, key, value_from_callable=True)
 
@@ -2230,23 +2231,23 @@ class RetroHunt:
         return bool(r_cache.hget(f'retro_hunt:{self.uuid}', 'pause')) and self.is_paused()
 
     def pause(self):
-        if not self._set_state('paused', from_states=('pending', 'running')):
-            return False
-        # Keep the signal and current progress available until the task resumes.
-        r_cache.hset(f'retro_hunt:{self.uuid}', 'pause', time.time())
-        return True
+        states = self._set_state('paused', from_states=('pending', 'running'))
+        if states:
+            # Keep the signal and current progress available until the task resumes.
+            r_cache.hset(f'retro_hunt:{self.uuid}', 'pause', time.time())
+        return states
 
     def resume(self):
-        if not self._set_state('pending', from_states=('paused',)):
-            return False
-        r_cache.hdel(f'retro_hunt:{self.uuid}', 'pause')
-        return True
+        states = self._set_state('pending', from_states=('paused',))
+        if states:
+            r_cache.hdel(f'retro_hunt:{self.uuid}', 'pause')
+        return states
 
     def is_running(self):
         return self.get_state() == 'running'
 
     def run(self):
-        return self._set_state('running', from_states=('pending',))
+        return bool(self._set_state('running', from_states=('pending',)))
 
     def complete(self):
         if not self._set_state('completed', from_states=('running',)):
@@ -2682,10 +2683,6 @@ def api_edit_retro_hunt_task(data, user_org, user_id, user_role):
         retro_hunt.edit(name, description, level=level, org_uuid=user_org)
     return {'uuid': task_uuid}, 200
 
-class _RetroHuntStateConflict(Exception):
-    """Abort the audit snapshot if the requested transition did not happen."""
-
-
 def _api_set_retro_hunt_paused(user_org, user_id, user_role, task_uuid, *, paused):
     res = api_check_retro_hunt_task_uuid(task_uuid)
     if res:
@@ -2694,14 +2691,11 @@ def _api_set_retro_hunt_paused(user_org, user_id, user_role, task_uuid, *, pause
     res = api_check_retro_hunt_acl(retro_hunt, user_org, user_id, user_role, 'edit')
     if res:
         return res
-    action = 'pause' if paused else 'resume'
-    change = retro_hunt.pause if paused else retro_hunt.resume
-    try:
-        with audit.change('analyst', user_id, 'retro_hunt', action, task_uuid, lambda: {'state': retro_hunt.get_state()}):
-            if not change():
-                raise _RetroHuntStateConflict
-    except _RetroHuntStateConflict:
+    states = retro_hunt.pause() if paused else retro_hunt.resume()
+    if not states:
         return {"status": "error", "reason": f"Task {task_uuid} not paused, current state: {retro_hunt.get_state()}"}, 400
+    old, new = states
+    audit.log('analyst', user_id, 'retro_hunt', 'pause' if paused else 'resume', task_uuid, old={'state': old}, new={'state': new})
     return task_uuid, 200
 
 def api_pause_retro_hunt_task(user_org, user_id, user_role, task_uuid):

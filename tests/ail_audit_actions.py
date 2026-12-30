@@ -734,8 +734,10 @@ class AuditActions(unittest.TestCase):
             self.assertEqual(status, 200, result)
             uuid = result['uuid']
             Tracker.api_edit_retro_hunt_task({'uuid': uuid, 'name': 'New name', 'level': 1}, *actor)
-            Tracker.api_pause_retro_hunt_task(*actor, uuid)
-            Tracker.api_resume_retro_hunt_task(*actor, uuid)
+            with patch.object(Tracker.RetroHunt, 'get_state') as read_state:
+                self.assertEqual(Tracker.api_pause_retro_hunt_task(*actor, uuid), (uuid, 200))
+                self.assertEqual(Tracker.api_resume_retro_hunt_task(*actor, uuid), (uuid, 200))
+                read_state.assert_not_called()
             created, edited, paused, resumed = self.events('create', 'edit', 'pause', 'resume')
             hunt = Tracker.RetroHunt(uuid)
             obj = {'uuid': uuid, 'gid': 'item::test/2026/01/01/example.gz'}
@@ -757,8 +759,8 @@ class AuditActions(unittest.TestCase):
         deleted, = self.events('delete')
         self.assertEqual(created['new']['rule_content'], data['rule'])
         self.assertEqual(edited['new']['name'], 'New name')
-        self.assertEqual(paused['new']['state'], 'paused')
-        self.assertEqual(resumed['old']['state'], 'paused')
+        self.assertEqual((paused['old'], paused['new']), ({'state': 'pending'}, {'state': 'paused'}))
+        self.assertEqual((resumed['old'], resumed['new']), (paused['new'], paused['old']))
         self.assertEqual(deleted['user_id'], self.admin)
         self.assertEqual(deleted['model_id'], uuid)
 
@@ -790,6 +792,33 @@ class AuditActions(unittest.TestCase):
         self.assertIsNone(Tracker.get_retro_hunt_task_to_start())
         self.assertEqual(hunt.get_state(), 'completed')
         self.events()
+
+    @patch.object(audit, 'ANALYST_ACTIVITY', 1)
+    def test_retro_hunt_pause_audits_committed_retry(self):
+        uid = str(uuid4())
+        hunt = Tracker.RetroHunt(uid)
+        hunt.create(self.org, self.admin, 1, 'Starting', 'test.yar')
+        db = Tracker.r_tracker
+        transaction = db.transaction
+        attempts = []
+
+        def start_during_pause(transition, *args, **kwargs):
+            def attempt(pipe):
+                result = transition(pipe)
+                attempts.append(result)
+                if len(attempts) == 1:
+                    # Let a worker claim the pending hunt between WATCH and EXEC.
+                    with db.client() as worker, patch.object(Tracker, 'r_tracker', worker):
+                        self.assertEqual(Tracker.get_retro_hunt_task_to_start(), uid)
+                return result
+            return transaction(attempt, *args, **kwargs)
+
+        with patch.object(db, 'transaction', start_during_pause):
+            self.assertEqual(Tracker.api_pause_retro_hunt_task(self.org, self.admin, 'admin', uid), (uid, 200))
+        self.assertEqual(attempts, [('pending', 'paused'), ('running', 'paused')])
+        paused, = self.events('pause')
+        self.assertEqual(paused['data'], {'changed_fields': ['state']})
+        self.assertEqual((paused['old'], paused['new']), ({'state': 'running'}, {'state': 'paused'}))
 
     @patch.object(audit, 'ANALYST_ACTIVITY', 2)
     def test_retro_hunt_completed_before_pause(self):

@@ -90,6 +90,8 @@ Direct tag actions report only the tags changed by the request. For `add_tags` a
 
 For trackers, manual `add_object` and `remove_object` events record changes to `linked`. Adding another match date for an existing link updates the match history without generating another event. Enabling, disabling, pausing or resuming a tracker produces an event only when `enabled` or `paused` changes.
 
+For retro-hunts, `pause` records a change from `pending` or `running` to `paused`. A successful `resume` records `paused` to `pending`, even if a worker starts the task immediately. Only the committed change produces an event. Rejected requests and automatic worker transitions produce none.
+
 For investigations, `add_object` and `remove_object` include `old.linked` and `new.linked` when membership changes. Updating a comment on an existing link also uses `add_object` and omits `linked`. Level 1 lists `comment` in `data.changed_fields` when it changes. Level 2 includes the previous and new comment values. Submitting an empty comment leaves the existing comment intact.
 
 Create and delete events capture the permitted initial or final state. Edits compare saved values and skip unchanged snapshots. A custom YARA rule can change without a filename change, so the comparison includes the rule text. The following fields show an analyst marking a tracker match as done at level 1.
