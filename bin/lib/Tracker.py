@@ -2012,8 +2012,6 @@ def get_yara_rule_content_restapi(request_dict):
 ######################
 #### RETRO - HUNT ####
 
-# state: pending/running/completed/paused
-
 class RetroHunt:
 
     def __init__(self, task_uuid):
@@ -2146,12 +2144,22 @@ class RetroHunt:
     def get_state(self):
         return self._get_field('state')
 
-    def _set_state(self, new_state):
-        curr_state = self.get_state()
-        if curr_state:
-            r_tracker.srem(f'retro_hunt:task:{curr_state}', self.uuid)
-        r_tracker.sadd(f'retro_hunts:{new_state}', self.uuid)
-        self._set_field('state', new_state)
+    def _set_state(self, new_state, *, from_states):
+        key = f'retro_hunt:{self.uuid}'
+
+        def transition(pipe):
+            # A worker may be starting or finishing while the user requests a pause.
+            current = pipe.hget(key, 'state')
+            if current not in from_states:
+                return False
+            pipe.multi()
+            if current:
+                pipe.srem(f'retro_hunts:{current}', self.uuid)
+            pipe.sadd(f'retro_hunts:{new_state}', self.uuid)
+            pipe.hset(key, 'state', new_state)
+            return True
+
+        return r_tracker.transaction(transition, key, value_from_callable=True)
 
     def get_rule(self, r_compile=False):
         rule = self._get_field('rule')
@@ -2216,34 +2224,36 @@ class RetroHunt:
         return meta
 
     def is_paused(self):
-        return r_tracker.sismember('retro_hunts:paused', self.uuid)
+        return self.get_state() == 'paused'
 
     def to_pause(self):
-        to_pause = r_cache.hget(f'retro_hunt:{self.uuid}', 'pause')
-        if to_pause:
-            return True
-        else:
-            return False
+        return bool(r_cache.hget(f'retro_hunt:{self.uuid}', 'pause')) and self.is_paused()
 
     def pause(self):
-        self._set_state('paused')
+        if not self._set_state('paused', from_states=('pending', 'running')):
+            return False
+        # Keep the signal and current progress available until the task resumes.
         r_cache.hset(f'retro_hunt:{self.uuid}', 'pause', time.time())
-        self.clear_cache()
+        return True
 
     def resume(self):
+        if not self._set_state('pending', from_states=('paused',)):
+            return False
         r_cache.hdel(f'retro_hunt:{self.uuid}', 'pause')
-        self._set_state('pending')
+        return True
 
     def is_running(self):
-        return r_tracker.sismember('retro_hunts:running', self.uuid)
+        return self.get_state() == 'running'
 
-    def run(self): # TODO ADD MORE CHECK
-        self._set_state('running')
+    def run(self):
+        return self._set_state('running', from_states=('pending',))
 
     def complete(self):
-        self._set_state('completed')
+        if not self._set_state('completed', from_states=('running',)):
+            return False
         self.clear_cache()
         r_tracker.hdel(f'retro_hunt:{self.uuid}', 'last')
+        return True
 
     def get_progress(self):
         if self.get_state() == 'completed':
@@ -2457,7 +2467,7 @@ class RetroHunt:
         # add to pending tasks
         if state not in ('pending', 'completed', 'paused'):
             state = 'pending'
-        self._set_state(state)
+        self._set_state(state, from_states=(None,))
         self._add_to_owner_dashboard(user_id)
 
     def delete_objs(self):
@@ -2474,7 +2484,8 @@ class RetroHunt:
         r_tracker.delete(f'retro_hunts:objs:fp:{self.uuid}')
 
     def delete(self):
-        if self.is_running() and self.get_state() not in ['completed', 'paused']:
+        state = self.get_state()
+        if state == 'running':
             self.pause()
             return None
 
@@ -2494,7 +2505,8 @@ class RetroHunt:
         self._remove_from_owner_dashboard()
         self.delete_level()
 
-        r_tracker.srem('retro_hunts:pending', self.uuid)
+        if state in ('pending', 'paused', 'completed'):
+            r_tracker.srem(f'retro_hunts:{state}', self.uuid)
         r_tracker.delete(f'retro_hunts:{self.uuid}')
         r_tracker.delete(f'retro_hunt:tags:{self.uuid}')
         r_tracker.delete(f'retro_hunt:mails:{self.uuid}')
@@ -2504,9 +2516,6 @@ class RetroHunt:
             self.remove(obj[0], obj[1], obj[2])
 
         r_tracker.srem('retro_hunts:all', self.uuid)
-        r_tracker.srem('retro_hunts:pending', self.uuid)
-        r_tracker.srem('retro_hunts:paused', self.uuid)
-        r_tracker.srem('retro_hunts:completed', self.uuid)
 
         self.clear_cache()
         return self.uuid
@@ -2603,10 +2612,9 @@ def reindex_retro_hunt_owner_dashboard():
 
 def get_retro_hunt_task_to_start():
     task_uuid = r_tracker.spop('retro_hunts:pending')
-    if task_uuid:
-        retro_hunt = RetroHunt(task_uuid)
-        retro_hunt.run()
-    return task_uuid
+    if task_uuid and RetroHunt(task_uuid).run():
+        return task_uuid
+    return None
 
 ## Metadata ##
 
@@ -2674,7 +2682,11 @@ def api_edit_retro_hunt_task(data, user_org, user_id, user_role):
         retro_hunt.edit(name, description, level=level, org_uuid=user_org)
     return {'uuid': task_uuid}, 200
 
-def api_pause_retro_hunt_task(user_org, user_id, user_role, task_uuid):
+class _RetroHuntStateConflict(Exception):
+    """Abort the audit snapshot if the requested transition did not happen."""
+
+
+def _api_set_retro_hunt_paused(user_org, user_id, user_role, task_uuid, *, paused):
     res = api_check_retro_hunt_task_uuid(task_uuid)
     if res:
         return res
@@ -2682,27 +2694,21 @@ def api_pause_retro_hunt_task(user_org, user_id, user_role, task_uuid):
     res = api_check_retro_hunt_acl(retro_hunt, user_org, user_id, user_role, 'edit')
     if res:
         return res
-    task_state = retro_hunt.get_state()
-    if task_state not in ['pending', 'running']:
-        return {"status": "error", "reason": f"Task {task_uuid} not paused, current state: {task_state}"}, 400
-    with audit.change('analyst', user_id, 'retro_hunt', 'pause', task_uuid, lambda: {'state': retro_hunt.get_state()}):
-        retro_hunt.pause()
+    action = 'pause' if paused else 'resume'
+    change = retro_hunt.pause if paused else retro_hunt.resume
+    try:
+        with audit.change('analyst', user_id, 'retro_hunt', action, task_uuid, lambda: {'state': retro_hunt.get_state()}):
+            if not change():
+                raise _RetroHuntStateConflict
+    except _RetroHuntStateConflict:
+        return {"status": "error", "reason": f"Task {task_uuid} not paused, current state: {retro_hunt.get_state()}"}, 400
     return task_uuid, 200
 
+def api_pause_retro_hunt_task(user_org, user_id, user_role, task_uuid):
+    return _api_set_retro_hunt_paused(user_org, user_id, user_role, task_uuid, paused=True)
+
 def api_resume_retro_hunt_task(user_org, user_id, user_role, task_uuid):
-    res = api_check_retro_hunt_task_uuid(task_uuid)
-    if res:
-        return res
-    retro_hunt = RetroHunt(task_uuid)
-    res = api_check_retro_hunt_acl(retro_hunt, user_org, user_id, user_role, 'edit')
-    if res:
-        return res
-    if not retro_hunt.is_paused():
-        return {"status": "error",
-                "reason": f"Task {task_uuid} not paused, current state: {retro_hunt.get_state()}"}, 400
-    with audit.change('analyst', user_id, 'retro_hunt', 'resume', task_uuid, lambda: {'state': retro_hunt.get_state()}):
-        retro_hunt.resume()
-    return task_uuid, 200
+    return _api_set_retro_hunt_paused(user_org, user_id, user_role, task_uuid, paused=False)
 
 def api_validate_rule_to_add(rule, rule_type):
     if rule_type == 'yara_custom':
@@ -2818,7 +2824,7 @@ def api_delete_retro_hunt_task(user_org, user_id, user_role, task_uuid):
     res = api_check_retro_hunt_acl(retro_hunt, user_org, user_id, user_role, 'delete')
     if res:
         return res
-    if retro_hunt.is_running() and retro_hunt.get_state() not in ['completed', 'paused']:
+    if retro_hunt.is_running():
         return {"status": "error", "reason": "You can't delete a running task"}, 400
     else:
         with audit.change('analyst', user_id, 'retro_hunt', 'delete', task_uuid, retro_hunt.get_audit_state):

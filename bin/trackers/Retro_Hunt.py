@@ -95,29 +95,23 @@ class Retro_Hunt_Module(AbstractModule):
                 content = obj.get_content(r_type='bytes')
                 self.content = content
                 self.blocklist.reset_object()
-                if not content:
-                    continue
+                if content:
+                    rule.match(data=content, callback=self.yara_rules_match,
+                               which_callbacks=yara.CALLBACK_MATCHES, timeout=timeout)
 
-                rule.match(data=content, callback=self.yara_rules_match,
-                           which_callbacks=yara.CALLBACK_MATCHES, timeout=timeout)
+                    self.nb_done += 1
+                    if self.nb_done % 10 == 0:
+                        self.retro_hunt.set_last_analyzed(obj.get_type(), obj.get_subtype(r_str=True), obj.get_id())
+                    self.retro_hunt.set_last_analyzed_cache(obj.get_type(), obj.get_subtype(r_str=True), obj.get_id())
+                    self.update_progress()
 
-                self.nb_done += 1
-                if self.nb_done % 10 == 0:
-                    self.retro_hunt.set_last_analyzed(obj.get_type(), obj.get_subtype(r_str=True), obj.get_id())
-                self.retro_hunt.set_last_analyzed_cache(obj.get_type(), obj.get_subtype(r_str=True), obj.get_id())
-
-                # update progress
-                self.update_progress()
-
-                # PAUSE
+                # The API already paused the task. Save the checkpoint without issuing another pause.
                 if self.retro_hunt.to_pause():
                     self.retro_hunt.set_last_analyzed(obj.get_type(), obj.get_subtype(r_str=True), obj.get_id())
-                    self.retro_hunt.pause()
-                    return None
+                    return
 
-        # Completed
-        self.retro_hunt.complete()
-        print(f'Retro Hunt {task_uuid} completed')
+        if self.retro_hunt.complete():
+            print(f'Retro Hunt {task_uuid} completed')
 
     def update_progress(self):
         if self.nb_objs == 0:

@@ -36,6 +36,7 @@ from blueprints import import_export
 from lib import ail_audit as audit
 from lib import Investigations, Language, Tag, Tracker, ail_orgs, ail_users, chats_viewer, crawlers, image_similarity, search_engine, submissions
 from lib.objects import Chats, Datasets, Domains, Forums, Messages, Ocrs, PDFs, Posts, Subforums, Usernames
+from trackers import Retro_Hunt
 
 
 class AuditActions(unittest.TestCase):
@@ -760,6 +761,92 @@ class AuditActions(unittest.TestCase):
         self.assertEqual(resumed['old']['state'], 'paused')
         self.assertEqual(deleted['user_id'], self.admin)
         self.assertEqual(deleted['model_id'], uuid)
+
+    def test_retro_hunt_state_sets(self):
+        uid = str(uuid4())
+        hunt = Tracker.RetroHunt(uid)
+        actor = self.org, self.admin, 'admin', uid
+        hunt.create(self.org, self.admin, 1, 'State changes', 'test.yar')
+
+        def check_state(expected):
+            self.assertEqual(hunt.get_state(), expected)
+            for state in ('pending', 'running', 'paused', 'completed'):
+                self.assertEqual(Tracker.r_tracker.sismember(f'retro_hunts:{state}', uid), state == expected, state)
+
+        check_state('pending')
+        self.assertEqual(Tracker.api_pause_retro_hunt_task(*actor), (uid, 200))
+        check_state('paused')
+        self.assertFalse(hunt.complete())
+        self.assertTrue(hunt.to_pause())
+        self.assertIsNone(Tracker.get_retro_hunt_task_to_start())
+        self.assertEqual(Tracker.api_resume_retro_hunt_task(*actor), (uid, 200))
+        check_state('pending')
+        self.assertEqual(Tracker.api_resume_retro_hunt_task(*actor)[1], 400)
+        self.assertEqual(Tracker.get_retro_hunt_task_to_start(), uid)
+        check_state('running')
+        hunt.complete()
+        check_state('completed')
+        self.assertEqual(Tracker.api_resume_retro_hunt_task(*actor)[1], 400)
+        self.assertIsNone(Tracker.get_retro_hunt_task_to_start())
+        self.assertEqual(hunt.get_state(), 'completed')
+        self.events()
+
+    @patch.object(audit, 'ANALYST_ACTIVITY', 2)
+    def test_retro_hunt_completed_before_pause(self):
+        uid = str(uuid4())
+        hunt = Tracker.RetroHunt(uid)
+        hunt.create(self.org, self.admin, 1, 'Finishing', 'test.yar')
+        self.assertEqual(Tracker.get_retro_hunt_task_to_start(), uid)
+        pause = Tracker.RetroHunt.pause
+
+        def finish_before_pause(task):
+            self.assertTrue(hunt.complete())
+            return pause(task)
+
+        with patch.object(Tracker.RetroHunt, 'pause', finish_before_pause):
+            self.assertEqual(Tracker.api_pause_retro_hunt_task(self.org, self.admin, 'admin', uid)[1], 400)
+        self.assertEqual(hunt.get_state(), 'completed')
+        self.assertFalse(hunt.to_pause())
+        self.events()
+
+    @patch.object(audit, 'ANALYST_ACTIVITY', 2)
+    def test_retro_hunt_pause_during_processing(self):
+        self.login()
+        data = {'type': 'yara_custom', 'name': 'Pause test', 'rule': 'rule pause_example { condition: false }', 'filters': {'item': {}}}
+        with TemporaryDirectory() as root, patch.object(Tracker, 'get_yara_rules_dir', return_value=root):
+            (Path(root) / 'custom-rules').mkdir()
+            result, status = Tracker.api_create_retro_hunt_task(data, self.org, self.admin)
+            self.assertEqual(status, 200, result)
+            uid = result['uuid']
+            hunt = Tracker.RetroHunt(uid)
+            self.assertEqual(Tracker.get_retro_hunt_task_to_start(), uid)
+
+            def pause_on_first_item(r_type):
+                response = self.client.get('/retro_hunt/task/pause', query_string={'uuid': uid})
+                self.assertEqual(response.status_code, 302)
+                return b'first'
+
+            first, second = Mock(), Mock()
+            first.get_id.return_value = 'first'
+            first.get_type.return_value = 'item'
+            first.get_subtype.return_value = ''
+            first.get_content.side_effect = pause_on_first_item
+            second.get_content.return_value = b'second'
+            with patch('modules.abstract_module.AILQueue'), patch.object(Retro_Hunt, 'ail_objects') as objects:
+                objects.card_objs_iterators.return_value = 2
+                objects.obj_iterator.return_value = [first, second]
+                Retro_Hunt.Retro_Hunt_Module().compute(uid)
+            second.get_content.assert_not_called()
+            self.assertEqual(hunt.get_state(), 'paused')
+            self.assertEqual(hunt.get_last_analyzed(), 'item::first')
+            self.assertTrue(hunt.to_pause())
+            self.assertFalse(hunt.is_running())
+            self.assertEqual(self.client.get('/retro_hunt/task/resume', query_string={'uuid': uid}).status_code, 302)
+            self.assertFalse(hunt.to_pause())
+            self.assertEqual(Tracker.get_retro_hunt_task_to_start(), uid)
+            hunt.complete()
+            self.assertEqual(self.client.get('/retro_hunt/task/resume', query_string={'uuid': uid}).status_code, 400)
+            self.events('create', 'pause', 'resume')
 
     @patch.object(audit, 'ANALYST_ACTIVITY', 2)
     def test_investigation_actions(self):

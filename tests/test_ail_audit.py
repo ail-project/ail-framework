@@ -322,9 +322,7 @@ class AuditStreamTest(unittest.TestCase):
             time.sleep(0.05)
         self.assertTrue(sock.exists(), f'{command[0]} failed to start')
 
-    @unittest.skipUnless(CACHE_SERVER, 'Valkey or Redis executable unavailable')
-    def test_flask_actions(self):
-        # Flask imports clear sessions. Load the application in a fresh process with its own configuration.
+    def start_isolated_ail(self):
         port = self.free_port()
         sock = self.root / 'redis.sock'
         self.start_server([CACHE_SERVER, '--bind', '127.0.0.1', '--port', str(port), '--unixsocket', str(sock), '--save', ''], sock)
@@ -345,9 +343,37 @@ class AuditStreamTest(unittest.TestCase):
                 sample[section]['port'] = str(self.port if section.startswith('Kvrocks') else port)
         with (config / 'core.cfg').open('w') as stream:
             sample.write(stream)
-        env = dict(os.environ, AIL_HOME=str(self.root))
+        return dict(os.environ, AIL_HOME=str(self.root))
+
+    @unittest.skipUnless(CACHE_SERVER, 'Valkey or Redis executable unavailable')
+    def test_flask_actions(self):
+        # Flask imports clear sessions. Load the application in a fresh process with its own configuration.
+        env = self.start_isolated_ail()
         result = subprocess.run([sys.executable, '-B', str(self.home / 'tests/ail_audit_actions.py')], env=env, cwd=self.root, capture_output=True, text=True, timeout=90)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(CACHE_SERVER, 'Valkey or Redis executable unavailable')
+    def test_v73_retro_hunt_state_update(self):
+        env = self.start_isolated_ail()
+        (self.root / 'update').symlink_to(self.home / 'update')
+        script = self.root / 'update/v7.3/Update.py'
+        sample = ConfigLoader('core.cfg.sample').cfg
+        states = {'pending': 'a', 'running': 'b', 'paused': 'c', 'completed': 'd'}
+        with redis.Redis(unix_socket_path=str(self.sock), password=sample['Kvrocks_Trackers']['password'], decode_responses=True) as db:
+            db.sadd('retro_hunts:all', *states.values())
+            for state, uid in states.items():
+                db.hset(f'retro_hunt:{uid}', mapping={'state': state, 'last': 'item::checkpoint'})
+            db.sadd('retro_hunts:pending', 'a', 'c')
+            db.sadd('retro_hunts:running', 'b', 'd', 'deleted')
+            db.sadd('retro_hunts:paused', 'd')
+            db.sadd('retro_hunts:completed', 'd')
+
+            for _ in range(2):
+                subprocess.run([sys.executable, '-B', str(script)], env=env, cwd=self.root, check=True, timeout=30)
+                self.assertEqual(db.smembers('retro_hunts:all'), set(states.values()))
+                for state, uid in states.items():
+                    self.assertEqual(db.smembers(f'retro_hunts:{state}'), {uid})
+                    self.assertEqual(db.hgetall(f'retro_hunt:{uid}'), {'state': state, 'last': 'item::checkpoint'})
 
     @patch.multiple(audit, ENABLED=True, ANALYST_ACTIVITY=2, RETENTION_DAYS=0)
     @patch.object(audit.ail_core, 'get_ail_uuid', return_value='instance')
