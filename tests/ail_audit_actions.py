@@ -652,6 +652,60 @@ class AuditActions(unittest.TestCase):
         self.assertTrue(all(e['user_id'] == self.admin and e['model_id'] == uuid for e in events))
 
     @patch.object(audit, 'ANALYST_ACTIVITY', 2)
+    def test_tracker_object_link_writes(self):
+        actor = self.org, self.admin, 'admin'
+        uid = Tracker.create_tracker('word', 'linktest', self.org, self.admin, 1, filters={'item': {}})
+        tracker = Tracker.Tracker(uid)
+        gid = 'item::test/2026/01/01/link.gz'
+        obj = {'uuid': uid, 'gid': gid}
+        db = Tracker.r_tracker
+        with patch.object(db, 'execute_command', wraps=db.execute_command) as execute:
+            for date in ('20260101', '20260101', '20260102'):
+                self.assertEqual(Tracker.api_tracker_add_object(dict(obj, date=date), *actor), (None, 200))
+            self.assertEqual(tracker.get_obj_dates(*gid.split(':', 2)), {'20260101', '20260102'})
+            for _ in range(2):
+                self.assertEqual(Tracker.api_tracker_remove_object(obj, *actor), (None, 200))
+        commands = [call.args[0] for call in execute.call_args_list if call.args[1] == f'obj:trackers:{gid}']
+        self.assertEqual(commands, ['SADD', 'SADD', 'SADD', 'SREM', 'SREM'])
+        self.assertFalse(tracker.get_obj_dates(*gid.split(':', 2)))
+        added, removed = self.events('add_object', 'remove_object')
+        for event in (added, removed):
+            self.assertEqual(event['data'], {'object_gid': gid})
+        self.assertEqual((added['old'], added['new']), ({'linked': False}, {'linked': True}))
+        self.assertEqual((removed['old'], removed['new']), (added['new'], added['old']))
+
+    @patch.object(audit, 'ANALYST_ACTIVITY', 1)
+    def test_tracker_state_writes(self):
+        uid = Tracker.create_tracker('word', 'statetest', self.org, self.admin, 1, filters={'item': {}})
+        db = Tracker.r_tracker
+        cases = (
+            ('pause', 'paused', True, 'trackers:paused', 'SADD'),
+            ('disable', 'enabled', False, 'trackers:disabled', 'SADD'),
+            ('resume', 'paused', False, 'trackers:paused', 'SREM'),
+            ('enable', 'enabled', True, 'trackers:disabled', 'SREM'),
+        )
+        for action, field, value, key, command in cases:
+            with self.subTest(action=action), patch.object(Tracker, 'trigger_trackers_refresh') as refresh:
+                data = {'uuid': uid, field: str(value)}
+                for _ in range(2):
+                    with patch.object(db, 'execute_command', wraps=db.execute_command) as execute:
+                        if field == 'enabled':
+                            result = Tracker.api_set_tracker_enabled(data, 'admin', self.admin)
+                            self.assertEqual(result, ({'uuid': uid, 'enabled': value}, 200))
+                        else:
+                            result = Tracker.api_set_tracker_paused(data, self.org, self.admin, 'admin')
+                            self.assertEqual(result, ({'uuid': uid, 'enabled': action == 'pause', 'paused': value, 'active': False}, 200))
+                    # Index maintenance and the API response may read the state after the write.
+                    commands = [call.args[0] for call in execute.call_args_list if call.args[1] == key]
+                    self.assertEqual(commands[0], command)
+                refresh.assert_called_once_with('word')
+                active = Tracker.get_trackers_by_tracked_obj_type('word', 'item', 'statetest')
+                self.assertEqual(uid in active, action == 'enable')
+                event, = self.events(action)
+                self.assertEqual(event['data'], {'changed_fields': [field]})
+                self.assertEqual((event['old'], event['new']), ({field: not value}, {field: value}))
+
+    @patch.object(audit, 'ANALYST_ACTIVITY', 2)
     def test_tracker_details(self):
         data = {'type': 'word', 'tracked': 'sampleword', 'description': 'initial',
                 'mails': ['destination@example.org'], 'webhook': 'https://example.org/destination'}

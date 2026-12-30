@@ -170,45 +170,24 @@ class Tracker:
         else:
             self._remove_active_indexes()
 
-    def enable(self):
-        if self.is_enabled():
-            return False
-        r_tracker.srem('trackers:disabled', self.uuid)
-        if self.exists():
+    def _refresh_if_changed(self, changed):
+        if changed and self.exists():
             tracker_type = self.get_type()
             self._sync_active_indexes()
             trigger_trackers_refresh(tracker_type)
-        return True
+        return changed == 1
+
+    def enable(self):
+        return self._refresh_if_changed(r_tracker.srem('trackers:disabled', self.uuid))
 
     def disable(self):
-        if not self.is_enabled():
-            return False
-        r_tracker.sadd('trackers:disabled', self.uuid)
-        if self.exists():
-            tracker_type = self.get_type()
-            self._sync_active_indexes()
-            trigger_trackers_refresh(tracker_type)
-        return True
+        return self._refresh_if_changed(r_tracker.sadd('trackers:disabled', self.uuid))
 
     def pause(self):
-        if self.is_paused():
-            return False
-        r_tracker.sadd('trackers:paused', self.uuid)
-        if self.exists():
-            tracker_type = self.get_type()
-            self._sync_active_indexes()
-            trigger_trackers_refresh(tracker_type)
-        return True
+        return self._refresh_if_changed(r_tracker.sadd('trackers:paused', self.uuid))
 
     def resume(self):
-        if not self.is_paused():
-            return False
-        r_tracker.srem('trackers:paused', self.uuid)
-        if self.exists():
-            tracker_type = self.get_type()
-            self._sync_active_indexes()
-            trigger_trackers_refresh(tracker_type)
-        return True
+        return self._refresh_if_changed(r_tracker.srem('trackers:paused', self.uuid))
 
     def _exists_field(self, field):
         return r_tracker.hexists(f'tracker:{self.uuid}', field)
@@ -666,17 +645,19 @@ class Tracker:
         if not date:
             date = Date.get_today_date_str()
 
-        new_obj_date = r_tracker.sadd(f'tracker:objs:{self.uuid}:{date}', f'{obj_type}:{subtype}:{obj_id}')
-        r_tracker.sadd(f'obj:trackers:{obj_type}:{subtype}:{obj_id}', self.uuid)
+        obj_gid = f'{obj_type}:{subtype}:{obj_id}'
+        new_obj_date = r_tracker.sadd(f'tracker:objs:{self.uuid}:{date}', obj_gid)
+        added = r_tracker.sadd(f'obj:trackers:{obj_gid}', self.uuid)
 
         # Only save object match date - Needed for the DB Cleaner
-        r_tracker.sadd(f'obj:tracker:{obj_type}:{subtype}:{obj_id}:{self.uuid}', date)
+        r_tracker.sadd(f'obj:tracker:{obj_gid}:{self.uuid}', date)
         r_tracker.sadd(f'tracker:objs:{self.uuid}:{obj_type}', f'{subtype}:{obj_id}')
 
         if new_obj_date:
             self.update_daterange(date)
 
         self._add_to_dashboard(obj_type, subtype, obj_id)
+        return added == 1
 
     def remove(self, obj_type, subtype, obj_id):
         if not subtype:
@@ -685,14 +666,15 @@ class Tracker:
 
         for date in self.get_obj_dates(obj_type, subtype, obj_id):
             r_tracker.srem(f'tracker:objs:{self.uuid}:{date}', obj_gid)
-            r_tracker.srem(f'obj:tracker:{obj_type}:{subtype}:{obj_id}:{self.uuid}', date)
+            r_tracker.srem(f'obj:tracker:{obj_gid}:{self.uuid}', date)
 
-        r_tracker.srem(f'obj:trackers:{obj_type}:{subtype}:{obj_id}', self.uuid)
+        removed = r_tracker.srem(f'obj:trackers:{obj_gid}', self.uuid)
         r_tracker.srem(f'tracker:objs:{self.uuid}:{obj_type}', f'{subtype}:{obj_id}')
         # obj status
         self.delete_obj_status(obj_gid)
 
         self.update_daterange()
+        return removed == 1
 
     def get_objs_read(self):
         return r_tracker.smembers(f'tracker:objs:read:{self.uuid}')
@@ -1600,11 +1582,9 @@ def api_set_tracker_enabled(data, user_role, user_id=None):
         return {"status": "error", "reason": "Invalid tracker state"}, 400
 
     tracker = Tracker(tracker_uuid)
-    with audit.change('analyst', user_id, 'tracker', 'enable' if enabled else 'disable', tracker_uuid, lambda: {'enabled': tracker.is_enabled()}):
-        if enabled:
-            tracker.enable()
-        else:
-            tracker.disable()
+    changed = tracker.enable() if enabled else tracker.disable()
+    if changed:
+        audit.log('analyst', user_id, 'tracker', 'enable' if enabled else 'disable', tracker_uuid, old={'enabled': not enabled}, new={'enabled': enabled})
     return {'uuid': tracker_uuid, 'enabled': tracker.is_enabled()}, 200
 
 def api_set_tracker_paused(data, user_org, user_id, user_role):
@@ -1623,11 +1603,9 @@ def api_set_tracker_paused(data, user_org, user_id, user_role):
         return {"status": "error", "reason": "Invalid tracker state"}, 400
 
     tracker = Tracker(tracker_uuid)
-    with audit.change('analyst', user_id, 'tracker', 'pause' if paused else 'resume', tracker_uuid, lambda: {'paused': tracker.is_paused()}):
-        if paused:
-            tracker.pause()
-        else:
-            tracker.resume()
+    changed = tracker.pause() if paused else tracker.resume()
+    if changed:
+        audit.log('analyst', user_id, 'tracker', 'pause' if paused else 'resume', tracker_uuid, old={'paused': not paused}, new={'paused': paused})
     return {
         'uuid': tracker_uuid,
         'enabled': tracker.is_enabled(),
@@ -1651,11 +1629,9 @@ def api_tracker_add_object(data, user_org, user_id, user_role):
     except (AttributeError, ValueError):
         return {"status": "error", "reason": "Invalid Object"}, 400
 
-    def membership():
-        return {'linked': tracker.is_tracked_obj(object_gid)}
-
-    with audit.change('analyst', user_id, 'tracker', 'add_object', tracker_uuid, membership, data={'object_gid': object_gid}):
-        return tracker.add(obj_type, subtype, obj_id, date=date), 200
+    if tracker.add(obj_type, subtype, obj_id, date=date):
+        audit.log('analyst', user_id, 'tracker', 'add_object', tracker_uuid, data={'object_gid': object_gid}, old={'linked': False}, new={'linked': True})
+    return None, 200
 
 def api_tracker_remove_object(data, user_org, user_id, user_role):
     tracker_uuid = data.get('uuid')
@@ -1670,11 +1646,9 @@ def api_tracker_remove_object(data, user_org, user_id, user_role):
     except (AttributeError, ValueError):
         return {"status": "error", "reason": "Invalid Object"}, 400
 
-    def membership():
-        return {'linked': tracker.is_tracked_obj(object_gid)}
-
-    with audit.change('analyst', user_id, 'tracker', 'remove_object', tracker_uuid, membership, data={'object_gid': object_gid}):
-        return tracker.remove(obj_type, subtype, obj_id), 200
+    if tracker.remove(obj_type, subtype, obj_id):
+        audit.log('analyst', user_id, 'tracker', 'remove_object', tracker_uuid, data={'object_gid': object_gid}, old={'linked': True}, new={'linked': False})
+    return None, 200
 
 
 def _update_match_status(user_id, model, owner, object_gid, update):
