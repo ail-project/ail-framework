@@ -2,8 +2,10 @@
 
 # set -e
 
-# submodules
-git submodule update
+# submodules (not in a copy without .git)
+if git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
+    git submodule update
+fi
 
 rm -rf temp
 mkdir temp
@@ -30,7 +32,6 @@ mv temp/Font-Awesome-${FONT_AWESOME_VERSION}/css/all.min.css ./static/css/font-a
 mv temp/Font-Awesome-${FONT_AWESOME_VERSION}/webfonts ./static/webfonts
 
 rm -rf ./static/fonts/ ./static/font-awesome/
-mv temp/font-awesome/ ./static
 #### ####
 
 BOOTSTRAP_VERSION='4.2.1'
@@ -79,6 +80,17 @@ mv temp/floating-ui-${POPPER_VERSION}/dist/umd/popper.min.js.map ./static/js/
 
 rm -rf temp
 
+# Downloads are not fatal (no set -e): check that the assets required by the UI are present
+missing_assets=0
+for asset in js/d3.v7.min.js js/d3.min.js css/font-awesome.min.css webfonts js/bootstrap4.min.js css/bootstrap4.min.css \
+             css/daterangepicker.min.css js/moment.min.js js/jquery.daterangepicker.min.js js/jquery.js \
+             js/jquery.dataTables.min.js css/dataTables.bootstrap.min.css js/dataTables.bootstrap.min.js js/echarts.min.js js/popper.min.js; do
+    if [ ! -s "./static/${asset}" ] && [ ! -d "./static/${asset}" ]; then
+        echo "ERROR: missing UI asset: static/${asset}"
+        missing_assets=1
+    fi
+done
+
 mkdir -p ./static/image
 pushd static/image
 wget -q https://www.circl.lu/assets/images/logos/AIL.png -O AIL.png
@@ -94,3 +106,9 @@ fi
 #Update PyMISP
 pip3 install pymisp --upgrade
 
+
+if [ "$missing_assets" -ne 0 ]; then
+    echo "ERROR: some UI assets could not be downloaded (network/proxy issue?), the web interface will be broken."
+    echo "       Run ./update_thirdparty.sh again once the network is fixed."
+    exit 1
+fi

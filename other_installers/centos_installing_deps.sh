@@ -50,10 +50,13 @@ git submodule init
 git submodule update
 
 # REDIS #
-test ! -d redis/ && git clone https://github.com/antirez/redis.git
+test ! -d redis/ && git clone https://github.com/redis/redis.git
 pushd redis/
 git checkout 5.0
-make
+if ! make; then
+    make distclean
+    make MALLOC=libc
+fi
 popd
 
 # Faup
@@ -105,20 +108,18 @@ fi
 # create AILENV + intall python packages
 ./install_virtualenv.sh
 
-# force virtualenv activation
-if [ -z "$VIRTUAL_ENV" ]; then
-    . ./AILENV/bin/activate
-fi
+# force AILENV activation: AIL_HOME, AIL_BIN and AIL_FLASK are only defined by the AILENV activate script
+. ./AILENV/bin/activate
 
-pushd ${AIL_BIN}/helper/gen_cert
+pushd ${AIL_HOME}/tools/gen_cert
 ./gen_root.sh
 wait
 ./gen_cert.sh
 wait
 popd
 
-cp ${AIL_BIN}/helper/gen_cert/server.crt ${AIL_FLASK}/server.crt
-cp ${AIL_BIN}/helper/gen_cert/server.key ${AIL_FLASK}/server.key
+cp ${AIL_HOME}/tools/gen_cert/server.crt ${AIL_FLASK}/server.crt
+cp ${AIL_HOME}/tools/gen_cert/server.key ${AIL_FLASK}/server.key
 
 mkdir -p $AIL_HOME/PASTES
 

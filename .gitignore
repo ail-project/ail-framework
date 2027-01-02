@@ -7,6 +7,8 @@
 
 # Install Dirs
 AILENV
+.cache
+dist
 redis
 ardb
 kvrocks

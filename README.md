@@ -227,11 +227,20 @@ cd bin
 ./LAUNCH.sh -l
 ```
 
-The default [installing_deps.sh](./installing_deps.sh) script targets Debian and Ubuntu based distributions.
+The default [installing_deps.sh](./installing_deps.sh) script targets Debian, Ubuntu and Kali based distributions (Ubuntu 22.04+, Debian 12+, Kali Rolling).
+
+An automated installer with pre-flight checks (disk space, ports, user), logging and post-install verification is also available:
+
+```bash
+./install_ail.sh --check    # pre-flight checks only
+./install_ail.sh --start    # install and launch AIL
+```
+
+See the [installation guide](./doc/INSTALL.md) for the full procedure, configuration (remote access to the web UI, ports) and troubleshooting.
 
 ### Requirements
 
-- Python 3.8+
+- Python 3.10+ (see [doc/INSTALL.md](./doc/INSTALL.md) for disk, RAM and port requirements)
 
 [How to size the hardware requirements for AIL?](https://ail-project.org/faq.html)
 

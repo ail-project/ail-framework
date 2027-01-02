@@ -82,13 +82,21 @@ function helptext {
     "
 }
 
+# Port of the Redis cache, read from the [Redis_Cache] section of configs/core.cfg (default: 6379).
+# Change it if another Redis server already listens on 6379.
+function get_redis_cache_port {
+    port=$(awk -F '=' '/^\[/ {section=$0} section=="[Redis_Cache]" && $1 ~ /^port[ \t]*$/ {gsub(/[ \t\r]/, "", $2); print $2}' "${AIL_HOME}/configs/core.cfg" 2>/dev/null)
+    echo "${port:-6379}"
+}
+
 function launching_redis {
     conf_dir="${AIL_HOME}/configs/"
+    redis_cache_port=$(get_redis_cache_port)
 
     screen -dmS "Redis_AIL"
     sleep 0.1
     echo -e $GREEN"\t* Launching Redis servers"$DEFAULT
-    screen -S "Redis_AIL" -X screen -t "6379" bash -c 'redis-server '$conf_dir'6379.conf ; read x'
+    screen -S "Redis_AIL" -X screen -t "$redis_cache_port" bash -c 'redis-server '$conf_dir'6379.conf --port '$redis_cache_port' ; read x'
     sleep 0.1
     screen -S "Redis_AIL" -X screen -t "6380" bash -c 'redis-server '$conf_dir'6380.conf ; read x'
     sleep 0.1
@@ -347,7 +355,7 @@ function shutting_down_redis_servers {
 }
 
 function shutting_down_redis {
-    ports=("6379" "6380" "6381")
+    ports=("$(get_redis_cache_port)" "6380" "6381")
     shutting_down_redis_servers "${ports[@]}"
 }
 
@@ -380,7 +388,7 @@ function checking_redis_servers {
 }
 
 function checking_redis {
-    ports=("6379" "6380" "6381")
+    ports=("$(get_redis_cache_port)" "6380" "6381")
     checking_redis_servers "Redis" "${ports[@]}"
     return $?
 }
