@@ -17,7 +17,7 @@
     "preview": "vite preview"
   },
   "devDependencies": {
-    "vite": "^8.2.4"
+    "vite": "^8.2.6"
   },
   "dependencies": {
     "dompurify": "3.5.0",
